@@ -220,11 +220,31 @@ class UsersController extends BaseController
         $actor = $this->currentUser();
         (new UserDraftModel())->pruneExpired();
 
+        // Paginated rather than findAll() — for a Super Admin/Dev Admin,
+        // scopedTo() returns every draft in the system completely
+        // unscoped (see UserDraftModel::scopedTo()'s own comment), which
+        // after weeks of campaign-wide Karyakarta onboarding is exactly
+        // what was exhausting PHP's memory limit here. $search also
+        // actually filters now — the view already had a working-looking
+        // search box, but this action never read ?q= or passed $search
+        // to the view at all, so it never did anything.
+        $search      = trim((string) $this->request->getGet('q'));
+        $draftsModel = (new UserDraftModel())->scopedTo($actor);
+        if ($search !== '') {
+            $draftsModel->groupStart()
+                ->like('name', $search)
+                ->orLike('phone', $search)
+                ->groupEnd();
+        }
+        $drafts = $draftsModel->orderBy('updated_at', 'DESC')->paginate(25);
+
         return view('users/drafts', [
             'title'      => 'Pending User Drafts',
             'activeTab'  => 'drafts',
             'draftCount' => $this->draftCount($actor),
-            'drafts'     => (new UserDraftModel())->scopedTo($actor)->orderBy('updated_at', 'DESC')->findAll(),
+            'drafts'     => $drafts,
+            'pager'      => $draftsModel->pager,
+            'search'     => $search,
             'roleLabels' => $this->visibleRoleLabels(),
             'actor'      => $actor,
         ]);
@@ -723,7 +743,8 @@ class UsersController extends BaseController
             'role'  => 'required|in_list[' . implode(',', $manageableRoles) . ']',
         ];
          if ($role === User::ROLE_KARYAKARTA) {
-            $rules['dob']  = 'required|valid_date[Y-m-d]';
+            // $rules['dob']  = 'required|valid_date[Y-m-d]';
+             $rules['dob']  = 'permit_empty|valid_date[Y-m-d]';
             $rules['ayam'] = 'required|in_list[' . implode(',', self::AYAMS) . ']';
         }
         if (! $this->validate($rules)) {
@@ -862,7 +883,7 @@ class UsersController extends BaseController
             'role'  => 'required|in_list[' . implode(',', $manageableRoles) . ']',
         ];
         if ($role === User::ROLE_KARYAKARTA || $role === User::ROLE_SUB_ADMIN || $role === User::ROLE_PRAKHAND_ADMIN) {
-            $rules['dob']  = 'required|valid_date[Y-m-d]';
+            $rules['dob']  = 'permit_empty|valid_date[Y-m-d]';
             $rules['ayam'] = 'required|in_list[' . implode(',', self::AYAMS) . ']';
         }
         if (! $this->validate($rules)) {
@@ -933,7 +954,7 @@ class UsersController extends BaseController
         $id = (int) $id;
 
         $actor  = $this->currentUser();
-        $target = $this->manageableTarget($actor, $id);
+        $target = $id === $actor->id ? $actor : $this->manageableTarget($actor, $id);
         if (! $target) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
@@ -997,7 +1018,12 @@ class UsersController extends BaseController
         $id = (int) $id;
 
         $actor  = $this->currentUser();
-        $target = $this->manageableTarget($actor, $id);
+        // Viewing your own Activity page needs no outranking check at
+        // all — outranks() is strictly greater-than, so no role can ever
+        // outrank itself, which otherwise 404s every admin trying to see
+        // their own page. Every other target still goes through the
+        // normal manageableTarget() check unchanged.
+        $target = $id === $actor->id ? $actor : $this->manageableTarget($actor, $id);
         if (! $target) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
@@ -1023,36 +1049,44 @@ class UsersController extends BaseController
         $createdUsers = $createdUsersQuery->orderBy('name', 'ASC')->findAll();
 
         // "Done" means receipted — otp_pending/awaiting_payment rows
-        // never collected anything, so they don't count here.
+        // never collected anything, so they don't count here. "Hithachintak"
+        // counts people, not enrolment transactions — same headcount
+        // pattern as Dashboard/Enrolments/Reports: each enrolment's head
+        // of family plus every family member added alongside it.
         $hcProgramme   = (new ProgrammeModel())->byCode('hc');
         $hcCountByUser = [];
         $totalHc       = 0;
         $createdUserIds = array_map(static fn (User $u) => $u->id, $createdUsers);
         if ($createdUserIds && $hcProgramme) {
             $rows = (new EnrolmentModel())
-                ->select('collected_by_user_id, COUNT(*) AS c')
-                ->where('programme_id', $hcProgramme['id'])
-                ->where('receipt_no IS NOT NULL')
-                ->whereIn('collected_by_user_id', $createdUserIds)
-                ->groupBy('collected_by_user_id')
+                ->select('enrolments.collected_by_user_id, COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
+                ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+                ->where('enrolments.programme_id', $hcProgramme['id'])
+                ->where('enrolments.receipt_no IS NOT NULL')
+                ->whereIn('enrolments.collected_by_user_id', $createdUserIds)
+                ->groupBy('enrolments.collected_by_user_id')
                 ->findAll();
             foreach ($rows as $r) {
-                $hcCountByUser[(int) $r->collected_by_user_id] = (int) $r->c;
-                $totalHc += (int) $r->c;
+                $count = (int) $r->enrolment_count + (int) $r->family_count;
+                $hcCountByUser[(int) $r->collected_by_user_id] = $count;
+                $totalHc += $count;
             }
         }
 
-        // This account's own receipted Hithachintak enrolments — distinct
+        // This account's own receipted Hithachintak headcount — distinct
         // from $totalHc above (the rollup across accounts THIS one
         // created). A Karyakarta with no created users of their own still
         // has their own field collections worth showing here.
         $targetOwnHc = 0;
         if ($hcProgramme) {
-            $targetOwnHc = (new EnrolmentModel())
-                ->where('programme_id', $hcProgramme['id'])
-                ->where('receipt_no IS NOT NULL')
-                ->where('collected_by_user_id', $target->id)
-                ->countAllResults();
+            $ownRow = (new EnrolmentModel())
+                ->select('COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
+                ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+                ->where('enrolments.programme_id', $hcProgramme['id'])
+                ->where('enrolments.receipt_no IS NOT NULL')
+                ->where('enrolments.collected_by_user_id', $target->id)
+                ->get()->getRowArray();
+            $targetOwnHc = (int) ($ownRow['enrolment_count'] ?? 0) + (int) ($ownRow['family_count'] ?? 0);
         }
 
         return view('users/activity', [

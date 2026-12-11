@@ -40,9 +40,12 @@ class EnrolmentDraftModel extends Model
 
     /**
      * Same tiered visibility as EnrolmentModel::scopedTo(), applied to a
-     * draft's own location columns — a Karyakarta only ever sees drafts
-     * they started themselves, since a draft has no collected_by concept
-     * of its own yet (it isn't a real enrolment).
+     * draft's own location columns, with the same "within my location OR
+     * I personally started it" rule — an Admin tier isn't locked to their
+     * own location when starting a New Enrolment, so a draft they're
+     * resuming/autosaving can be filed under a different location than
+     * their own assignment, and must stay visible/resumable to them
+     * regardless.
      */
     public function scopedTo(User $actor)
     {
@@ -54,20 +57,38 @@ class EnrolmentDraftModel extends Model
 
        if (in_array($actor->role, [User::ROLE_PRANTA_ADMIN, User::ROLE_KENDREEYA_ADMIN], true)) {
             $ids = LocationScope::prantIds($actor);
+            if ($ids === null) {
+                return $builder;
+            }
 
-            return $ids === null ? $builder : $builder->whereIn('enrolment_drafts.prant_id', $ids);
+            return $builder->groupStart()
+                ->whereIn('enrolment_drafts.prant_id', $ids)
+                ->orWhere('enrolment_drafts.created_by_user_id', $actor->id)
+                ->groupEnd();
         }
 
        if ($actor->role === User::ROLE_SUB_ADMIN) {
             $ids = LocationScope::jilaIds($actor);
+            if ($ids === null) {
+                return $builder;
+            }
 
-            return $ids === null ? $builder : $builder->whereIn('enrolment_drafts.jila_id', $ids);
+            return $builder->groupStart()
+                ->whereIn('enrolment_drafts.jila_id', $ids)
+                ->orWhere('enrolment_drafts.created_by_user_id', $actor->id)
+                ->groupEnd();
         }
 
         if ($actor->role === User::ROLE_PRAKHAND_ADMIN) {
             $ids = LocationScope::prakhandIds($actor);
+            if ($ids === null) {
+                return $builder;
+            }
 
-            return $ids === null ? $builder : $builder->whereIn('enrolment_drafts.prakhand_id', $ids);
+            return $builder->groupStart()
+                ->whereIn('enrolment_drafts.prakhand_id', $ids)
+                ->orWhere('enrolment_drafts.created_by_user_id', $actor->id)
+                ->groupEnd();
         }
 
         return $builder->where('enrolment_drafts.created_by_user_id', $actor->id);

@@ -30,6 +30,14 @@
       <div class="panel-note" style="margin-top:3px">Started but no payment confirmed yet — no receipt, and not counted in the register's totals until paid.</div>
     </div>
   </div>
+  <form class="filter-row" method="get">
+    <input type="hidden" name="view" value="awaiting">
+    <input type="text" name="q" placeholder="Search member name or phone" value="<?= esc($search ?? '') ?>">
+    <button type="submit" class="btn btn-secondary btn-sm">Search</button>
+    <?php if (($search ?? '') !== ''): ?>
+      <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/enrolments') ?>?view=awaiting">Clear</a>
+    <?php endif; ?>
+  </form>
   <?php if ($canRemoveAwaiting): ?>
   <form action="<?= site_url('admin/enrolments/awaiting/remove') ?>" method="post">
     <?= csrf_field() ?>
@@ -38,13 +46,14 @@
     <table>
       <thead><tr>
         <?php if ($canRemoveAwaiting): ?><th style="width:28px"><input type="checkbox" data-select-all="[name='enrolment_ids[]']"></th><?php endif; ?>
-        <th>Member</th><th>Programme</th><th>Karyakarta</th><th>Status</th><th>Started</th><th></th>
+        <th>Member</th><th>Phone</th><th>Programme</th><th>Karyakarta</th><th>Status</th><th>Started</th><th></th>
       </tr></thead>
       <tbody>
       <?php foreach ($awaiting as $e): ?>
         <tr>
           <?php if ($canRemoveAwaiting): ?><td><input type="checkbox" name="enrolment_ids[]" value="<?= $e->id ?>"></td><?php endif; ?>
           <td style="font-weight:700"><?= esc($e->member_name) ?></td>
+          <td class="num"><?= esc($e->member_phone ? mask_phone($e->member_phone) : '—') ?></td>
           <td><?= esc($e->programme_name) ?></td>
           <td><?= esc($e->karyakarta_name) ?></td>
           <td><span class="pill <?= status_pill_class($e->status) ?>"><?= esc(ucwords(str_replace('_', ' ', $e->status))) ?></span></td>
@@ -53,7 +62,7 @@
         </tr>
       <?php endforeach; ?>
       <?php if (! $awaiting): ?>
-        <tr><td colspan="<?= $canRemoveAwaiting ? 7 : 6 ?>" class="panel-note">Nothing awaiting payment.</td></tr>
+        <tr><td colspan="<?= $canRemoveAwaiting ? 8 : 7 ?>" class="panel-note"><?= ($search ?? '') !== '' ? 'No awaiting-payment enrolments match that search.' : 'Nothing awaiting payment.' ?></td></tr>
       <?php endif; ?>
       </tbody>
     </table>
@@ -66,6 +75,7 @@
   <?php if ($canRemoveAwaiting): ?>
   </form>
   <?php endif; ?>
+  <div style="margin-top:14px"><?= $awaitingPager->links() ?></div>
 </div>
 <?php elseif ($view === 'drafts'): ?>
 <div class="panel">
@@ -79,6 +89,9 @@
     <input type="hidden" name="view" value="drafts">
     <input type="text" name="q" placeholder="Search member name or phone" value="<?= esc($search ?? '') ?>">
     <button type="submit" class="btn btn-secondary btn-sm">Search</button>
+    <?php if (($search ?? '') !== ''): ?>
+      <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/enrolments') ?>?view=drafts">Clear</a>
+    <?php endif; ?>
   </form>
   <div class="table-wrap">
     <table>
@@ -106,6 +119,7 @@
       </tbody>
     </table>
   </div>
+  <div style="margin-top:14px"><?= $draftsPager->links() ?></div>
 </div>
 <?php else: ?>
 
@@ -137,7 +151,7 @@
       </select>
       <select name="status" class="js-auto-submit">
         <option value="">All statuses</option>
-        <?php foreach (['paid', 'cash_collected', 'cash_pending_remit', 'remitted'] as $s): ?>
+        <?php foreach (['paid', 'cash_collected', 'cash_pending_remit', 'remitted', 'cancelled', 'failed'] as $s): ?>
           <option value="<?= $s ?>" <?= ($_GET['status'] ?? '') === $s ? 'selected' : '' ?>><?= esc(ucwords(str_replace('_', ' ', $s))) ?></option>
         <?php endforeach; ?>
       </select>

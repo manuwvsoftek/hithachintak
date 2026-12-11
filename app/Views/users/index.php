@@ -90,17 +90,17 @@
           <td><?= esc($u->creator_name ?? '—') ?></td>
           <td><span class="pill <?= status_pill_class($u->status) ?>"><?= esc(ucfirst($u->status)) ?></span></td>
           <td>
-            <?php if ($u->id !== $currentUserId && $actor->outranks($u->role)): ?>
-            <?php
-              // Edit/Block are narrowed to the account's own creator for
-              // every non-globally-scoped role — see
-              // UsersController::isOwnCreation(). Everyone in scope can
-              // still see this row and look up its password; only the
-              // admin who actually created it can change or block it.
-             // $canManage = $actor->hasGlobalAccess() || (int) $u->created_by === (int) $actor->id;
-             $canManage = $canManageMap[$u->id] ?? false;
-            ?>
             <div class="row-actions">
+              <?php if ($u->id !== $currentUserId && $actor->outranks($u->role)): ?>
+              <?php
+                // Edit/Block are narrowed to the account's own creator for
+                // every non-globally-scoped role — see
+                // UsersController::isOwnCreation(). Everyone in scope can
+                // still see this row and look up its password; only the
+                // admin who actually created it can change or block it.
+               // $canManage = $actor->hasGlobalAccess() || (int) $u->created_by === (int) $actor->id;
+               $canManage = $canManageMap[$u->id] ?? false;
+              ?>
               <?php if ($canManage): ?>
               <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/users/' . $u->id . '/edit') ?>">Edit</a>
               <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/users/' . $u->id . '/password') ?>">Password</a>
@@ -111,9 +111,16 @@
                 </button>
               </form>
               <?php endif; ?>
+              <?php endif; ?>
+              <?php // Activity has its own, separate condition — showing
+                    // your own row's Activity link needs no outranking
+                    // check (you can never outrank yourself), unlike
+                    // Edit/Password/Block above which stay gated exactly
+                    // as before. ?>
+              <?php if ($actor->outranks($u->role) || $u->id === $currentUserId): ?>
               <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/users/' . $u->id . '/activity') ?>">Activity</a>
+              <?php endif; ?>
             </div>
-            <?php endif; ?>
           </td>
         </tr>
       <?php endforeach; ?>

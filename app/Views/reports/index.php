@@ -2,7 +2,7 @@
 <?= $this->section('content') ?>
 
 <?php
-$activeFilters = array_filter(array_intersect_key($_GET, array_flip(['q', 'programme', 'status', 'mode', 'from', 'to', 'prant_id', 'jila_id', 'prakhand_id', 'karyakarta_id'])));
+$activeFilters = array_filter(array_intersect_key($_GET, array_flip(['q', 'programme', 'status', 'mode', 'from', 'to', 'prant_id', 'jila_id', 'prakhand_id', 'karyakarta_id', 'karyakarta_phone', 'ayam'])));
 $exportQuery   = http_build_query($_GET);
 ?>
 
@@ -41,7 +41,7 @@ $exportQuery   = http_build_query($_GET);
       </select>
       <select name="status" class="js-auto-submit">
         <option value="">All statuses</option>
-        <?php foreach (['otp_pending', 'awaiting_payment', 'paid', 'cash_collected', 'cash_pending_remit', 'remitted'] as $s): ?>
+        <?php foreach (['otp_pending', 'awaiting_payment', 'paid', 'cash_collected', 'cash_pending_remit', 'remitted', 'cancelled', 'failed'] as $s): ?>
           <option value="<?= $s ?>" <?= ($_GET['status'] ?? '') === $s ? 'selected' : '' ?>><?= esc(ucwords(str_replace('_', ' ', $s))) ?></option>
         <?php endforeach; ?>
       </select>
@@ -79,6 +79,13 @@ $exportQuery   = http_build_query($_GET);
           <option value="<?= $k->id ?>" <?= (string) ($_GET['karyakarta_id'] ?? '') === (string) $k->id ? 'selected' : '' ?>><?= esc($k->name) ?></option>
         <?php endforeach; ?>
       </select>
+      <input type="text" name="karyakarta_phone" class="f-input" style="max-width:220px" value="<?= esc($_GET['karyakarta_phone'] ?? '') ?>" placeholder="Karyakarta/user mobile number">
+      <select name="ayam" class="js-auto-submit">
+        <option value="">All Ayams</option>
+        <?php foreach ($ayams as $a): ?>
+          <option value="<?= esc($a) ?>" <?= ($_GET['ayam'] ?? '') === $a ? 'selected' : '' ?>><?= esc($a) ?></option>
+        <?php endforeach; ?>
+      </select>
     </div>
 
     <div class="section-label" style="margin:16px 0 8px;font-size:11px;font-weight:800;color:var(--blue-700);text-transform:uppercase">Columns</div>
@@ -96,6 +103,7 @@ $exportQuery   = http_build_query($_GET);
       <?php if ($activeFilters): ?>
         <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/reports') ?>">Clear filters</a>
       <?php endif; ?>
+      <?php if ($canExport || $canExportKendriyaAdmin): ?>
       <?php /* target="_blank" sends the download through the full browser
          instead of the standalone PWA window — a plain same-window
          navigation to a file response can fail silently (no file, no
@@ -104,6 +112,7 @@ $exportQuery   = http_build_query($_GET);
       <a class="btn btn-navy btn-sm" href="<?= site_url('admin/reports/export.csv') . '?' . $exportQuery ?>" target="_blank" rel="noopener">Export CSV</a>
       <a class="btn btn-navy btn-sm" href="<?= site_url('admin/reports/export.xlsx') . '?' . $exportQuery ?>" target="_blank" rel="noopener">Export Excel</a>
       <a class="btn btn-navy btn-sm" href="<?= site_url('admin/reports/export.pdf') . '?' . $exportQuery ?>" target="_blank" rel="noopener">Export PDF</a>
+      <?php endif; ?>
     </div>
   </form>
 </div>

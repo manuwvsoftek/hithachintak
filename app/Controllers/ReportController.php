@@ -47,7 +47,7 @@ class ReportController extends BaseController
         'karyakarta_name', 'amount', 'payment_mode', 'status', 'created_at',
     ];
 
-    private const FILTER_KEYS = ['q', 'programme', 'status', 'mode', 'from', 'to', 'prant_id', 'jila_id', 'prakhand_id', 'karyakarta_id'];
+    private const FILTER_KEYS = ['q', 'programme', 'status', 'mode', 'from', 'to', 'prant_id', 'jila_id', 'prakhand_id', 'karyakarta_id', 'karyakarta_phone', 'ayam'];
 
     /** A filter GET param applied identically to the list, its totals, and every export format, so all four always agree. */
     private function applyFilters($model)
@@ -82,6 +82,22 @@ class ReportController extends BaseController
         }
         if (! empty($get['karyakarta_id'])) {
             $model->where('enrolments.collected_by_user_id', $get['karyakarta_id']);
+        }
+        // Separate from karyakarta_id (that dropdown only lists
+        // role=Karyakarta users — an Admin who personally collected an
+        // enrolment outside their own location wouldn't appear in it at
+        // all). Matching on the collecting user's phone instead finds
+        // anyone's collections regardless of role, same LIKE pattern as
+        // the member-phone half of the free-text q search below.
+        if (! empty($get['karyakarta_phone'])) {
+            $model->like('users.phone', trim($get['karyakarta_phone']));
+        }
+        // Ayam is a Karyakarta-only profile field (null for Admin-tier
+        // collectors), so this naturally only ever matches enrolments
+        // collected by a Karyakarta in that Ayam — consistent with what
+        // the field actually means.
+        if (! empty($get['ayam'])) {
+            $model->where('users.ayam', $get['ayam']);
         }
         if (! empty($get['q'])) {
             $search = trim($get['q']);
@@ -282,9 +298,14 @@ class ReportController extends BaseController
                 ->first();
             $totalPersons = (int) ($headcount->enrolment_count ?? 0) + (int) ($headcount->family_count ?? 0);
 
+            // asArray() avoids hydrating every distinct row as a full
+            // Entity object (EnrolmentModel's default return type) just to
+            // read one bare column — with no filters narrowing this for a
+            // Super/Dev Admin, that was enough rows across 3+ weeks of
+            // campaign history to exhaust the memory limit outright.
             $userIds = array_column(
                 $this->applyFilters((new EnrolmentModel())->scopedTo($actor)->joinDetails())
-                    ->select('enrolments.collected_by_user_id')->distinct()->findAll(),
+                    ->select('enrolments.collected_by_user_id')->distinct()->asArray()->findAll(),
                 'collected_by_user_id'
             );
             $remitted = $userIds === [] ? 0.0 : (float) ((new CashRemittanceModel())
@@ -293,6 +314,7 @@ class ReportController extends BaseController
         }
 
         $get = $this->request->getGet();
+         $canExportKendriyaAdmin = $actor->role === User::ROLE_KENDREEYA_ADMIN ? true : false;
 
         return view('reports/index', [
             'title'         => 'Reports',
@@ -307,12 +329,19 @@ class ReportController extends BaseController
             'jilas'         => ! empty($get['prant_id']) ? (new JilaModel())->forPrant((int) $get['prant_id']) : [],
             'prakhands'     => ! empty($get['jila_id']) ? (new PrakhandModel())->forJila((int) $get['jila_id']) : [],
             'karyakartas'   => (new UserModel())->visibleTo($actor)->where('role', User::ROLE_KARYAKARTA)->orderBy('name', 'ASC')->findAll(),
+            'ayams'         => UsersController::AYAMS,
             'templates'     => (new ReportTemplateModel())->forUser($actor->id),
             'fieldCatalog'  => self::FIELD_CATALOG,
             'fields'        => $this->selectedFields(),
             'cashCollected' => $cashCollected,
             'remitted'      => $remitted,
             'outstanding'   => max(0, $cashCollected - $remitted),
+            // Export is a Super Admin/Dev Admin-only action — every
+            // other role can view, filter and save templates on this
+            // page, but cannot download the underlying data. See the
+            // matching guard in exportCsv()/exportExcel()/exportPdf().
+            'canExport'     => $actor->hasGlobalAccess(),
+            'canExportKendriyaAdmin'    => $canExportKendriyaAdmin,
         ]);
     }
 
@@ -356,8 +385,18 @@ class ReportController extends BaseController
         return redirect()->to('/admin/reports')->with('error', 'Template not found.');
     }
 
+    /** Export is restricted to Super Admin/Dev Admin — see canExport() usage in the view. Hiding the buttons there isn't enough on its own, since these URLs are otherwise reachable directly. */
+    private function requireExportAccess(): void
+    {
+        if (! $this->currentUser()->hasGlobalAccess()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+    }
+
     public function exportCsv()
     {
+        $this->requireExportAccess();
+
         $fields = $this->selectedFields();
 
         $out = fopen('php://temp', 'w+');
@@ -377,6 +416,8 @@ class ReportController extends BaseController
 
     public function exportExcel()
     {
+        $this->requireExportAccess();
+
         // PhpSpreadsheet's own per-cell overhead scales with row count
         // regardless of how rows are fetched — streaming the DB side
         // (below) avoids ALSO holding a full duplicate PHP array of rows
@@ -417,6 +458,8 @@ class ReportController extends BaseController
 
     public function exportPdf()
     {
+        $this->requireExportAccess();
+
         // Mpdf needs the whole HTML string up front, so unlike the CSV/
         // Excel exports this one can't avoid holding every row (and the
         // HTML built from them) in memory at once — streaming the DB

@@ -301,11 +301,11 @@
 
       //  if (roleSelect && roleSelect.value === 'karyakarta') {
       if (roleSelect) {
-        var dobInput = form.querySelector('#dob');
+       // var dobInput = form.querySelector('#dob');
         var ayamSelectEl = form.querySelector('#ayamSelect');
-        if (dobInput && !dobInput.value) {
-          markInvalid(dobInput, 'Date of birth is required.');
-        }
+        // if (dobInput && !dobInput.value) {
+        //   markInvalid(dobInput, 'Date of birth is required.');
+        // }
         if (ayamSelectEl && !ayamSelectEl.value) {
           markInvalid(ayamSelectEl, 'Ayam is required.');
         }

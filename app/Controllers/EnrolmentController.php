@@ -63,6 +63,10 @@ class EnrolmentController extends BaseController
 
     private function authorize(int $id): Enrolment
     {
+        // includeOwnCollections=true: a row the Drafts/Awaiting Payment
+        // tabs show because its own creator collected it outside their
+        // assigned location must still open when that creator clicks
+        // Continue/View on it, not 404 — see EnrolmentModel::scopedTo().
         $enrolment = (new EnrolmentModel())->scopedTo($this->currentUser())->find($id);
         if (! $enrolment) {
             throw PageNotFoundException::forPageNotFound();
@@ -100,15 +104,24 @@ class EnrolmentController extends BaseController
      */
     private function applyFilters($model)
     {
-        $model->whereIn('enrolments.status', Enrolment::RECEIPTED_STATUSES);
-
         $get = $this->request->getGet();
+
+        // Baseline restricts to receipted statuses only when no specific
+        // status was asked for. cash_collected is deliberately excluded
+        // from RECEIPTED_STATUSES (see Enrolment::RECEIPTED_STATUSES'
+        // own comment — no receipt exists yet for it), so ANDing that
+        // baseline on top of an explicit ?status=cash_collected would
+        // always produce zero rows: "status IN (paid, cash_pending_remit,
+        // remitted) AND status = cash_collected" can never both be true.
+        // Picking an explicit status replaces the baseline instead.
+        if (! empty($get['status'])) {
+            $model->where('enrolments.status', $get['status']);
+        } else {
+            $model->whereIn('enrolments.status', Enrolment::RECEIPTED_STATUSES);
+        }
 
         if (! empty($get['programme'])) {
             $model->where('programmes.code', $get['programme']);
-        }
-        if (! empty($get['status'])) {
-            $model->where('enrolments.status', $get['status']);
         }
         if (! empty($get['mode'])) {
             $model->where('enrolments.payment_mode', $get['mode']);
@@ -150,26 +163,53 @@ class EnrolmentController extends BaseController
         $awaitingCount = 0;
 
         if ($this->request->getGet('view') === 'drafts') {
+            $search      = trim((string) $this->request->getGet('q'));
+            $draftsModel = (new EnrolmentDraftModel())->scopedTo($actor);
+            if ($search !== '') {
+                $draftsModel->groupStart()
+                    ->like('member_name', $search)
+                    ->orLike('member_phone', $search)
+                    ->groupEnd();
+            }
+
+            $drafts = $draftsModel->orderBy('updated_at', 'DESC')->paginate(25);
+
             return view('enrolments/index', [
                 'title'         => 'Enrolments',
                 'view'          => 'drafts',
-                'drafts'        => (new EnrolmentDraftModel())->scopedTo($actor)->orderBy('updated_at', 'DESC')->findAll(),
+                'drafts'        => $drafts,
+                'draftsPager'   => $draftsModel->pager,
+                'search'        => $search,
                 'draftCount'    => $draftCount,
                 'awaitingCount' => $awaitingCount,
                 'programmes'    => (new ProgrammeModel())->active(),
             ]);
         }
 
-        // Same small-working-set assumption as the Pending Drafts tab
-        // above: these are transient, not the full historical register,
-        // so findAll() without pagination is fine.
+        // Paginated rather than findAll() — this tab accumulates
+        // indefinitely over the life of the campaign (started-but-
+        // abandoned enrolments), and loading the whole unbounded set at
+        // once is exactly what was exhausting PHP's memory limit here
+        // (see the 2026-12-03 incident on this and the Reports page).
         if ($this->request->getGet('view') === 'awaiting') {
+            $search        = trim((string) $this->request->getGet('q'));
+            $awaitingModel = (new EnrolmentModel())->scopedTo($actor)->withDetails()
+                ->whereIn('enrolments.status', Enrolment::AWAITING_STATUSES);
+            if ($search !== '') {
+                $awaitingModel->groupStart()
+                    ->like('members.name', $search)
+                    ->orLike('members.phone', $search)
+                    ->groupEnd();
+            }
+
+            $awaiting = $awaitingModel->orderBy('enrolments.created_at', 'DESC')->paginate(25);
+
             return view('enrolments/index', [
                 'title'         => 'Enrolments',
                 'view'          => 'awaiting',
-                'awaiting'      => (new EnrolmentModel())->scopedTo($actor)->withDetails()
-                    ->whereIn('enrolments.status', Enrolment::AWAITING_STATUSES)
-                    ->orderBy('enrolments.created_at', 'DESC')->findAll(),
+                'awaiting'      => $awaiting,
+                'awaitingPager' => $awaitingModel->pager,
+                'search'        => $search,
                 'draftCount'    => $draftCount,
                 'awaitingCount' => $awaitingCount,
                 // Bulk-removing stale awaiting-payment rows is a Jila
@@ -736,6 +776,11 @@ class EnrolmentController extends BaseController
             (string) ($post['member_first_name'] ?? '') . ' ' . (string) ($post['member_last_name'] ?? '')
         );
 
+        // Stored so the Pending Drafts tab can display and search by phone
+        // — previously left out entirely, which is also why the column was
+        // always blank on that tab despite the view already expecting it.
+        $memberPhone = preg_replace('/\D/', '', (string) ($post['member_phone'] ?? ''));
+
         $model->save([
             'id'                 => $id,
             'created_by_user_id' => $existing['created_by_user_id'] ?? $actor->id,
@@ -744,6 +789,7 @@ class EnrolmentController extends BaseController
             'prakhand_id'        => $post['prakhand_id'] ?? null,
             'programme_code'     => $post['programme_code'] ?? null,
             'member_name'        => $memberName !== '' ? $memberName : null,
+            'member_phone'       => $memberPhone !== '' ? $memberPhone : null,
             'payload'            => json_encode($post),
         ]);
 

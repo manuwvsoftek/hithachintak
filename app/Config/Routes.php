@@ -7,7 +7,7 @@ use CodeIgniter\Router\RouteCollection;
 /** @var RouteCollection $routes */
 
 //$routes->get('/', static fn () => redirect()->to('/login'));
-$routes->get('/', 'PagesController::landing');
+$routes->match(['get', 'head'], '/', 'PagesController::landing');
 // --- Auth ---------------------------------------------------------
 $routes->get('login', 'AuthController::showLogin');
 $routes->post('login', 'AuthController::login');
@@ -144,6 +144,7 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
         $routes->get('export.csv', 'ReportController::exportCsv');
         $routes->get('export.xlsx', 'ReportController::exportExcel');
         $routes->get('export.pdf', 'ReportController::exportPdf');
+        $routes->get('hithachintak-summary', 'ReportController::hithachintakSummary');
         $routes->post('templates', 'ReportController::saveTemplate');
         $routes->post('templates/(:num)/delete', 'ReportController::deleteTemplate/$1');
     });

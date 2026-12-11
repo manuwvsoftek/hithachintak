@@ -27,8 +27,23 @@ class EnrolmentModel extends Model
     /**
      * Restricts a query to what the given actor's hierarchy level is
      * allowed to see: Super Admin/Dev Admin = all, Pranta Admin = their
-     * Prant, Sub Admin = their Jila, Karyakarta = only their own
-     * collections.
+     * Prant OR anything they personally collected, Sub Admin = their
+     * Jila OR their own collections, Prakhand Admin = their Prakhand OR
+     * their own collections, Karyakarta = only their own collections.
+     *
+     * An Admin tier (Pranta/Kendreeya/Sub/Prakhand) isn't locked to their
+     * own location on the New Enrolment form the way a Karyakarta is —
+     * they get free-choice Prant/Jila/Prakhand pickers, so they can (by
+     * design or by mis-click) enter an enrolment filed under a location
+     * outside their own assignment. Without the "OR I personally
+     * collected it" half, that enrolment would vanish from every one of
+     * this method's callers (the main Enrolments list, Dashboard, CSV
+     * export, Drafts/Awaiting Payment, authorize() for Continue/View)
+     * the moment it saved — visible to whoever administers that other
+     * location, invisible to the person who actually entered it. This is
+     * one unconditional rule applied everywhere this method is used,
+     * rather than a flag some call sites remember to pass and others
+     * don't — the gap that caused the bug in the first place.
      */
     public function scopedTo(User $actor)
     {
@@ -47,20 +62,38 @@ class EnrolmentModel extends Model
         // tier — null means unrestricted at that tier, skip the where().
          if (in_array($actor->role, [User::ROLE_PRANTA_ADMIN, User::ROLE_KENDREEYA_ADMIN], true)) {
             $ids = LocationScope::prantIds($actor);
+            if ($ids === null) {
+                return $builder;
+            }
 
-            return $ids === null ? $builder : $builder->whereIn('enrolments.prant_id', $ids);
+            return $builder->groupStart()
+                ->whereIn('enrolments.prant_id', $ids)
+                ->orWhere('enrolments.collected_by_user_id', $actor->id)
+                ->groupEnd();
         }
 
         if ($actor->role === User::ROLE_SUB_ADMIN) {
             $ids = LocationScope::jilaIds($actor);
+            if ($ids === null) {
+                return $builder;
+            }
 
-            return $ids === null ? $builder : $builder->whereIn('enrolments.jila_id', $ids);
+            return $builder->groupStart()
+                ->whereIn('enrolments.jila_id', $ids)
+                ->orWhere('enrolments.collected_by_user_id', $actor->id)
+                ->groupEnd();
         }
 
         if ($actor->role === User::ROLE_PRAKHAND_ADMIN) {
             $ids = LocationScope::prakhandIds($actor);
+            if ($ids === null) {
+                return $builder;
+            }
 
-            return $ids === null ? $builder : $builder->whereIn('enrolments.prakhand_id', $ids);
+            return $builder->groupStart()
+                ->whereIn('enrolments.prakhand_id', $ids)
+                ->orWhere('enrolments.collected_by_user_id', $actor->id)
+                ->groupEnd();
         }
 
         return $builder->where('enrolments.collected_by_user_id', $actor->id);

@@ -13,6 +13,9 @@
   <form class="filter-row" method="get">
     <input type="text" name="q" placeholder="Search name or phone" value="<?= esc($search ?? '') ?>">
     <button type="submit" class="btn btn-secondary btn-sm">Search</button>
+    <?php if (($search ?? '') !== ''): ?>
+      <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/users/drafts') ?>">Clear</a>
+    <?php endif; ?>
   </form>
   <div class="table-wrap">
     <table>
@@ -39,6 +42,7 @@
       </tbody>
     </table>
   </div>
+  <div style="margin-top:14px"><?= $pager->links() ?></div>
 </div>
 
 <?= $this->endSection() ?>

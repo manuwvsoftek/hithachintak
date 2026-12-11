@@ -160,7 +160,7 @@
         <div class="field"><label class="f-label">Location</label><input class="f-input" value="Your Prant, Jila &amp; Prakhand (assigned automatically)" disabled></div>
       <?php endif; ?>
       <div class="field" data-karyakarta-field hidden>
-        <label class="f-label">DOB <span class="required-mark">*</span></label>
+        <label class="f-label">DOB</label>
         <input type="date" class="f-input" id="dob" name="dob" disabled>
       </div>
       <div class="field" data-karyakarta-field hidden>
