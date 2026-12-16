@@ -150,8 +150,24 @@ class EnrolmentModel extends Model
             ->join('programmes', 'programmes.id = enrolments.programme_id')
             ->where('programmes.code', 'hc')
             ->where('members.phone', $phone)
-            ->whereNotIn('enrolments.status', [Enrolment::STATUS_FAILED, Enrolment::STATUS_CANCELLED])
+            ->whereIn('enrolments.status', Enrolment::COLLECTED_STATUSES)
             ->countAllResults() > 0;
+    }
+
+     public function cancelStaleAwaitingHithachintak(string $phone, int $actorId): void
+    {
+        $stale = $this->select('enrolments.id')
+            ->join('members', 'members.id = enrolments.member_id')
+            ->join('programmes', 'programmes.id = enrolments.programme_id')
+            ->where('programmes.code', 'hc')
+            ->where('members.phone', $phone)
+            ->whereIn('enrolments.status', Enrolment::AWAITING_STATUSES)
+            ->findAll();
+
+        foreach ($stale as $enrolment) {
+            $this->update($enrolment->id, ['status' => Enrolment::STATUS_CANCELLED]);
+            (new \App\Models\AuditLogModel())->record($actorId, 'awaiting_removed', 'enrolment', $enrolment->id, ['reason' => 'superseded_by_new_hc_enrolment']);
+        }
     }
 
     /**

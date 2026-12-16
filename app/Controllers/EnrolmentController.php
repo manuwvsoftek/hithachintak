@@ -692,9 +692,14 @@ class EnrolmentController extends BaseController
         // self-enrolment is exempt too — retrying/resuming a self-
         // enrolment that previously stalled (e.g. at OTP) is expected,
         // not a duplicate.
-        $phoneDigits = preg_replace('/\D/', '', (string) $post['member_phone']);
-        if (! $isSelfEnrolment && $programme && $programme['code'] === 'hc' && (new EnrolmentModel())->hasActiveHithachintak($phoneDigits)) {
-           return [null, ['fields' => null, 'message' => 'This mobile number is already registered for Hithachintak.']];
+       $phoneDigits = preg_replace('/\\D/', '', (string) $post['member_phone']);
+        if ($programme && $programme['code'] === 'hc') {
+            $enrolmentModel = new EnrolmentModel();
+
+            if (! $isSelfEnrolment && $enrolmentModel->hasActiveHithachintak($phoneDigits)) {
+                return [null, ['fields' => null, 'message' => 'This mobile number is already registered for Hithachintak.']];
+            }
+            $enrolmentModel->cancelStaleAwaitingHithachintak($phoneDigits, $actor->id);
         }
 
 
