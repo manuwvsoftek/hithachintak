@@ -1,0 +1,478 @@
+<?= $this->extend('layouts/public_full') ?>
+<?= $this->section('content') ?>
+
+<h2>Register as Hithachintak</h2>
+<p class="panel-note" style="margin-bottom:16px">Fill in your own details below and pay online — your receipt will be sent to you by SMS/email right after payment.</p>
+
+<?php if ($brokenLink): ?>
+  <div class="flash flash-error">This registration link isn't set up correctly — please contact whoever shared it with you.</div>
+<?php else: ?>
+<form action="<?= site_url('r/' . $token) ?>" method="post" id="referralForm" novalidate>
+  <?= csrf_field() ?>
+
+  <div class="form-grid">
+    <?php if (in_array($locationPicker['type'], ['cascade', 'prant'], true)): ?>
+      <div class="field">
+        <label class="f-label">Prant <span class="required-mark">*</span></label>
+        <select class="f-input" id="prantSelect" name="prant_id" required>
+          <option value="">— Select Prant —</option>
+          <?php foreach ($locationPicker['top'] as $p): ?>
+            <option value="<?= esc($p['id']) ?>" <?= old('prant_id') == $p['id'] ? 'selected' : '' ?>><?= esc($p['name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="field">
+        <label class="f-label">Jila <span class="required-mark">*</span></label>
+        <select class="f-input" id="jilaSelect" name="jila_id" required><option value="">—</option></select>
+      </div>
+      <div class="field" style="grid-column:1/-1">
+        <label class="f-label">Prakhand <span class="required-mark">*</span></label>
+        <select class="f-input" id="prakhandSelect" name="prakhand_id" required><option value="">—</option></select>
+      </div>
+    <?php elseif ($locationPicker['type'] === 'jila'): ?>
+      <input type="hidden" id="prantHidden" name="prant_id" value="">
+      <div class="field">
+        <label class="f-label">Jila <span class="required-mark">*</span></label>
+        <select class="f-input" id="jilaTopSelect" name="jila_id" required>
+          <option value="">— Select Jila —</option>
+          <?php foreach ($locationPicker['top'] as $j): ?>
+            <option value="<?= esc($j['id']) ?>" data-prant-id="<?= esc($j['prant_id']) ?>" <?= old('jila_id') == $j['id'] ? 'selected' : '' ?>><?= esc($j['name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="field" style="grid-column:1/-1">
+        <label class="f-label">Prakhand <span class="required-mark">*</span></label>
+        <select class="f-input" id="prakhandSelect" name="prakhand_id" required><option value="">—</option></select>
+      </div>
+    <?php elseif ($locationPicker['type'] === 'prakhand'): ?>
+      <input type="hidden" id="prantHidden" name="prant_id" value="">
+      <input type="hidden" id="jilaHidden" name="jila_id" value="">
+      <div class="field" style="grid-column:1/-1">
+        <label class="f-label">Prakhand <span class="required-mark">*</span></label>
+        <select class="f-input" id="prakhandTopSelect" name="prakhand_id" required>
+          <option value="">— Select Prakhand —</option>
+          <?php foreach ($locationPicker['top'] as $pk): ?>
+            <option value="<?= esc($pk['id']) ?>" data-jila-id="<?= esc($pk['jila_id']) ?>" data-prant-id="<?= esc($pk['prant_id']) ?>" <?= old('prakhand_id') == $pk['id'] ? 'selected' : '' ?>><?= esc($pk['name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+    <?php endif; ?>
+    <div class="field">
+      <label class="f-label">Full name <span class="required-mark">*</span></label>
+      <input class="f-input" id="memberFirstName" name="member_first_name" value="<?= esc(old('member_first_name') ?? '') ?>" required>
+    </div>
+    <div class="field">
+      <label class="f-label">Age / Date of birth <span class="required-mark">*</span></label>
+      <input class="f-input" id="ageOrDob" name="age_or_dob" value="<?= esc(old('age_or_dob') ?? '') ?>" placeholder="e.g. 35 or 15-08-1990" required>
+    </div>
+    <div class="field">
+      <label class="f-label">Gender <span class="required-mark">*</span></label>
+      <select class="f-input" id="genderSelect" name="gender" required>
+        <option value="Male" <?= old('gender') === 'Male' ? 'selected' : '' ?>>Male</option>
+        <option value="Female" <?= old('gender') === 'Female' ? 'selected' : '' ?>>Female</option>
+        <option value="Other" <?= old('gender') === 'Other' ? 'selected' : '' ?>>Other</option>
+      </select>
+    </div>
+    <div class="field">
+      <label class="f-label">Profession</label>
+      <select class="f-input" id="professionSelect">
+        <option value="">— Profession —</option>
+        <?php foreach ($professions as $p): ?>
+          <option value="<?= esc($p) ?>"><?= esc($p) ?></option>
+        <?php endforeach; ?>
+      </select>
+      <input class="f-input" id="professionOther" style="display:none;margin-top:6px" placeholder="Please specify">
+      <input type="hidden" name="profession" id="professionValue" value="<?= esc(old('profession') ?? '') ?>">
+    </div>
+    <div class="field">
+      <label class="f-label">Mobile number <span class="required-mark">*</span></label>
+      <input class="f-input" id="memberPhone" name="member_phone" value="<?= esc(old('member_phone') ?? '') ?>" inputmode="numeric" maxlength="10" placeholder="10-digit mobile number" required>
+      <div class="field-note" id="phoneNote"></div>
+    </div>
+    <div class="field">
+      <label class="f-label">Email</label>
+      <input class="f-input" type="email" name="email" value="<?= esc(old('email') ?? '') ?>">
+    </div>
+    <div class="field" style="grid-column:1/-1">
+      <label class="f-label">Address <span class="required-mark">*</span></label>
+      <textarea class="f-input" name="address" rows="2" required><?= esc(old('address') ?? '') ?></textarea>
+    </div>
+    <div class="field">
+      <label class="f-label">PIN code</label>
+      <input class="f-input" name="pincode" value="<?= esc(old('pincode') ?? '') ?>" inputmode="numeric" maxlength="6">
+    </div>
+  </div>
+
+  <div class="section-label" style="margin:16px 0 10px;font-size:11px;font-weight:800;text-transform:uppercase">Add family members (optional)</div>
+  <div style="font-size:11px;color:var(--ink-faint);margin-bottom:8px" id="familyMembersNote">Up to 9 additional family members.</div>
+  <div id="familyList"></div>
+  <button type="button" class="btn btn-ghost btn-sm" id="addFamilyBtn">+ Add person</button>
+
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:20px;padding-top:16px;border-top:1px solid var(--border-soft)">
+    <div>
+      <div class="f-label" style="margin-bottom:2px">Amount payable</div>
+      <input class="f-input" type="text" id="amountDisplay" readonly style="width:130px;font-weight:800;font-size:16px" value="₹<?= esc($programme['rate']) ?>">
+      <div style="font-size:11px;color:var(--ink-faint);margin-top:3px" id="amountHelp">₹<?= esc($programme['rate']) ?> per person (you + each family member added above).</div>
+    </div>
+    <button type="submit" class="btn btn-primary" id="submitBtn" style="flex:1;min-width:160px">Continue to payment</button>
+  </div>
+</form>
+
+<script <?= csp_script_nonce() ?>>
+(function(){
+  var RATE = <?= (int) $programme['rate'] ?>;
+  var MAX_FAMILY_MEMBERS = 9;
+  var MIN_AGE = 15;
+  var PROFESSIONS = <?= json_encode($professions) ?>;
+  <?php if (in_array($locationPicker['type'], ['cascade', 'prant', 'jila'], true)): ?>
+  var ALL_PRAKHANDS = <?= json_encode($locationPicker['prakhands']) ?>;
+  function fillSelect(sel, items){
+    sel.innerHTML = '<option value="">—</option>';
+    items.forEach(function(it){
+      var opt = document.createElement('option');
+      opt.value = it.id; opt.textContent = it.name;
+      sel.appendChild(opt);
+    });
+  }
+  <?php endif; ?>
+
+  <?php if (in_array($locationPicker['type'], ['cascade', 'prant'], true)): ?>
+  // ---- Prant (owner's own tier, or every Prant for Dev/Super Admin) ->
+  // Jila -> Prakhand cascade — the whole Jila/Prakhand tree is embedded
+  // above rather than fetched (the public form has no login-gated lookup
+  // endpoint to call), filtered client-side as each level is picked.
+  // Narrowing into Jila/Prakhand is always optional here — only the top
+  // Prant choice is required. ----
+  (function(){
+    var ALL_JILAS = <?= json_encode($locationPicker['jilas']) ?>;
+    var prantSelect = document.getElementById('prantSelect');
+    var jilaSelect = document.getElementById('jilaSelect');
+    var prakhandSelect = document.getElementById('prakhandSelect');
+
+    prantSelect.addEventListener('change', function(){
+      var jilas = ALL_JILAS.filter(function(j){ return String(j.prant_id) === prantSelect.value; });
+      fillSelect(jilaSelect, jilas);
+      fillSelect(prakhandSelect, []);
+    });
+
+    jilaSelect.addEventListener('change', function(){
+      var prakhands = ALL_PRAKHANDS.filter(function(pk){ return String(pk.jila_id) === jilaSelect.value; });
+      fillSelect(prakhandSelect, prakhands);
+    });
+  })();
+  <?php elseif ($locationPicker['type'] === 'jila'): ?>
+  // ---- Jila (owner's own assigned Jilas only) -> Prakhand cascade.
+  // Prant is derived automatically from whichever Jila is picked (each
+  // option carries its own data-prant-id) — never a separate choice. ----
+  (function(){
+    var jilaSelect = document.getElementById('jilaTopSelect');
+    var prakhandSelect = document.getElementById('prakhandSelect');
+    var prantHidden = document.getElementById('prantHidden');
+
+    jilaSelect.addEventListener('change', function(){
+      var opt = jilaSelect.options[jilaSelect.selectedIndex];
+      prantHidden.value = opt ? (opt.getAttribute('data-prant-id') || '') : '';
+      var prakhands = ALL_PRAKHANDS.filter(function(pk){ return String(pk.jila_id) === jilaSelect.value; });
+      fillSelect(prakhandSelect, prakhands);
+    });
+    // Prefill on a bounce-back from a failed submit, since the Jila may
+    // already be selected via old() on page load.
+    if (jilaSelect.value) { jilaSelect.dispatchEvent(new Event('change')); }
+  })();
+  <?php elseif ($locationPicker['type'] === 'prakhand'): ?>
+  // ---- Prakhand (owner's own assigned Prakhands only) — the finest
+  // tier, nothing to narrow further. Jila and Prant both derive
+  // automatically from whichever Prakhand is picked (each option carries
+  // its own data-jila-id/data-prant-id). ----
+  (function(){
+    var prakhandSelect = document.getElementById('prakhandTopSelect');
+    var jilaHidden = document.getElementById('jilaHidden');
+    var prantHidden = document.getElementById('prantHidden');
+
+    prakhandSelect.addEventListener('change', function(){
+      var opt = prakhandSelect.options[prakhandSelect.selectedIndex];
+      jilaHidden.value = opt ? (opt.getAttribute('data-jila-id') || '') : '';
+      prantHidden.value = opt ? (opt.getAttribute('data-prant-id') || '') : '';
+    });
+    if (prakhandSelect.value) { prakhandSelect.dispatchEvent(new Event('change')); }
+  })();
+  <?php endif; ?>
+
+  // ---- Profession: preset dropdown, "Others" reveals a free-text field
+  // (same pattern as the admin New Enrolment form) ----
+  function wireProfession(selectEl, otherEl, hiddenEl){
+    function sync(){
+      if (selectEl.value === 'Others/अन्य' || selectEl.value === 'Others') {
+        otherEl.style.display = '';
+        hiddenEl.value = otherEl.value;
+      } else {
+        otherEl.style.display = 'none';
+        hiddenEl.value = selectEl.value;
+      }
+    }
+    selectEl.addEventListener('change', sync);
+    otherEl.addEventListener('input', function(){ hiddenEl.value = otherEl.value; });
+    sync();
+  }
+
+  function setProfessionValue(selectEl, otherEl, hiddenEl, value){
+    var isPreset = value && PROFESSIONS.indexOf(value) !== -1 && value !== 'Others/अन्य' && value !== 'Others';
+    if (value && !isPreset) {
+      selectEl.value = PROFESSIONS.indexOf('Others/अन्य') !== -1 ? 'Others/अन्य' : 'Others';
+      otherEl.value = value;
+    } else {
+      selectEl.value = value || '';
+      otherEl.value = '';
+    }
+    otherEl.style.display = (selectEl.value === 'Others/अन्य' || selectEl.value === 'Others') ? '' : 'none';
+    hiddenEl.value = value || '';
+  }
+
+  wireProfession(
+    document.getElementById('professionSelect'),
+    document.getElementById('professionOther'),
+    document.getElementById('professionValue')
+  );
+  if (document.getElementById('professionValue').value) {
+    setProfessionValue(
+      document.getElementById('professionSelect'),
+      document.getElementById('professionOther'),
+      document.getElementById('professionValue'),
+      document.getElementById('professionValue').value
+    );
+  }
+
+  var form = document.getElementById('referralForm');
+  var familyList = document.getElementById('familyList');
+  var addFamilyBtn = document.getElementById('addFamilyBtn');
+  var familyMembersNote = document.getElementById('familyMembersNote');
+  var amountDisplay = document.getElementById('amountDisplay');
+  var amountHelp = document.getElementById('amountHelp');
+  var memberFirstName = document.getElementById('memberFirstName');
+  var ageOrDob = document.getElementById('ageOrDob');
+  var memberPhone = document.getElementById('memberPhone');
+  var phoneNote = document.getElementById('phoneNote');
+
+  // ---- Instant mobile-number format feedback — no server round-trip
+  // needed for this (just digit count + leading digit), so there's no
+  // reason to wait for submit to tell the registrant their number looks
+  // wrong. The duplicate-Hithachintak-phone check itself still only runs
+  // server-side on submit (that endpoint needs a login session the
+  // public form doesn't have), same as every other check here. ----
+  function checkPhoneFormat(){
+    var digits = memberPhone.value.replace(/\D/g, '');
+    memberPhone.classList.remove('field-invalid');
+    phoneNote.textContent = '';
+    phoneNote.classList.remove('field-error-note');
+    if (!digits) { return; }
+    if (digits.length !== 10 || !/^[6-9]/.test(digits)) {
+      memberPhone.classList.add('field-invalid');
+      phoneNote.textContent = 'Enter a valid 10-digit mobile number.';
+      phoneNote.classList.add('field-error-note');
+    }
+  }
+  memberPhone.addEventListener('blur', checkPhoneFormat);
+  memberPhone.addEventListener('input', function(){
+    memberPhone.classList.remove('field-invalid');
+    phoneNote.textContent = '';
+    phoneNote.classList.remove('field-error-note');
+  });
+
+  function familyCount(){ return familyList.children.length; }
+
+  function updateAmount(){
+    var count = familyCount();
+    var total = RATE * (1 + count);
+    amountDisplay.value = '₹' + total;
+    amountHelp.textContent = '₹' + RATE + ' × (1 you + ' + count + ' family member' + (count === 1 ? '' : 's') + ') = ₹' + total + '.';
+    addFamilyBtn.disabled = count >= MAX_FAMILY_MEMBERS;
+    addFamilyBtn.style.display = count >= MAX_FAMILY_MEMBERS ? 'none' : '';
+    familyMembersNote.textContent = 'Up to ' + MAX_FAMILY_MEMBERS + ' additional family members.' + (count >= MAX_FAMILY_MEMBERS ? ' Maximum reached.' : '');
+  }
+
+  function createFamilyRow(){
+    var row = document.createElement('div');
+    row.className = 'family-row';
+    row.style.cssText = 'position:relative;border:1px solid var(--border);border-radius:10px;padding:10px 34px 10px 10px;margin-bottom:8px;background:var(--surface-alt)';
+    row.innerHTML = '<div class="form-grid-tight">' +
+      '<div><label class="f-label-sm">Full name <span class="required-mark">*</span></label>' +
+        '<input class="f-input family-first-name" required></div>' +
+      '<div><label class="f-label-sm">Age / DOB <span class="required-mark">*</span></label>' +
+        '<input class="f-input family-age" required></div>' +
+      '<div><label class="f-label-sm">Gender <span class="required-mark">*</span></label>' +
+        '<select class="f-input family-gender-select">' +
+          '<option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option>' +
+        '</select></div>' +
+      '<div><label class="f-label-sm">Profession</label>' +
+        '<select class="f-input family-profession-select"><option value="">— Profession —</option>' +
+          PROFESSIONS.map(function(p){
+            var safe = p.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            return '<option value="' + safe + '">' + safe + '</option>';
+          }).join('') +
+        '</select>' +
+        '<input class="f-input family-profession-other" style="display:none;margin-top:6px" placeholder="Please specify">' +
+        '<input type="hidden" class="family-profession-value"></div>' +
+      '<div><label class="f-label-sm">Contact number</label><input class="f-input family-contact" inputmode="tel"></div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm remove-family" style="position:absolute;top:6px;right:6px;color:var(--red-600)">✕</button>';
+
+    row.querySelector('.remove-family').addEventListener('click', function(){
+      row.remove();
+      updateAmount();
+    });
+    row.addEventListener('input', updateAmount);
+
+    wireProfession(
+      row.querySelector('.family-profession-select'),
+      row.querySelector('.family-profession-other'),
+      row.querySelector('.family-profession-value')
+    );
+
+    familyList.appendChild(row);
+    updateAmount();
+  }
+
+  addFamilyBtn.addEventListener('click', function(){
+    if (familyCount() >= MAX_FAMILY_MEMBERS) { return; }
+    createFamilyRow();
+  });
+
+  updateAmount();
+
+  function parsedAgeYears(value){
+    value = (value || '').trim();
+    if (!value) { return null; }
+    if (/^\d{1,3}$/.test(value)) {
+      var plain = parseInt(value, 10);
+      return plain <= 130 ? plain : null;
+    }
+    var formats = [
+      { re: /^(\d{2})-(\d{2})-(\d{4})$/, order: ['d', 'm', 'y'] },
+      { re: /^(\d{2})\/(\d{2})\/(\d{4})$/, order: ['d', 'm', 'y'] },
+      { re: /^(\d{4})-(\d{2})-(\d{2})$/, order: ['y', 'm', 'd'] },
+      { re: /^(\d{2})\.(\d{2})\.(\d{4})$/, order: ['d', 'm', 'y'] }
+    ];
+    for (var i = 0; i < formats.length; i++) {
+      var m = value.match(formats[i].re);
+      if (!m) { continue; }
+      var parts = {};
+      for (var j = 0; j < 3; j++) { parts[formats[i].order[j]] = parseInt(m[j + 1], 10); }
+      var d = parts.d, mo = parts.m, y = parts.y;
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) { continue; }
+      var dob = new Date(y, mo - 1, d);
+      if (dob.getFullYear() !== y || dob.getMonth() !== mo - 1 || dob.getDate() !== d) { continue; }
+      var today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (dob > today) { continue; }
+      var age = today.getFullYear() - dob.getFullYear();
+      var hadBirthdayThisYear = (today.getMonth() > dob.getMonth()) || (today.getMonth() === dob.getMonth() && today.getDate() >= dob.getDate());
+      if (!hadBirthdayThisYear) { age--; }
+      if (age > 130) { continue; }
+      return age;
+    }
+    return null;
+  }
+  function ageMeetsMinimum(value){
+    var age = parsedAgeYears(value);
+    return age !== null && age >= MIN_AGE;
+  }
+
+  form.addEventListener('submit', function(e){
+    var errors = [];
+    var firstBad = null;
+
+    function markRequired(el, label){
+      el.classList.remove('field-invalid');
+      if (!el.value || !el.value.trim()) {
+        errors.push(label + ' is required.');
+        el.classList.add('field-invalid');
+        if (!firstBad) { firstBad = el; }
+        return false;
+      }
+      return true;
+    }
+
+    // Location selects are plain <select> elements, and the form uses
+    // novalidate (this handler is the only validation that runs) — their
+    // own `required` attribute alone wouldn't block submission, so each
+    // mandatory one is checked explicitly here too.
+    <?php if (in_array($locationPicker['type'], ['cascade', 'prant'], true)): ?>
+    markRequired(document.getElementById('prantSelect'), 'Prant');
+    markRequired(document.getElementById('jilaSelect'), 'Jila');
+    markRequired(document.getElementById('prakhandSelect'), 'Prakhand');
+    <?php elseif ($locationPicker['type'] === 'jila'): ?>
+    markRequired(document.getElementById('jilaTopSelect'), 'Jila');
+    markRequired(document.getElementById('prakhandSelect'), 'Prakhand');
+    <?php elseif ($locationPicker['type'] === 'prakhand'): ?>
+    markRequired(document.getElementById('prakhandTopSelect'), 'Prakhand');
+    <?php endif; ?>
+
+    markRequired(memberFirstName, 'Full name');
+    if (markRequired(ageOrDob, 'Age / Date of birth') && !ageMeetsMinimum(ageOrDob.value)) {
+      errors.push('Must be at least ' + MIN_AGE + ' years old — enter a valid age or date of birth.');
+      ageOrDob.classList.add('field-invalid');
+      if (!firstBad) { firstBad = ageOrDob; }
+    }
+    if (markRequired(memberPhone, 'Mobile number')) {
+      var digits = memberPhone.value.replace(/\D/g, '');
+      if (digits.length !== 10) {
+        errors.push('Mobile number must be exactly 10 digits.');
+        memberPhone.classList.add('field-invalid');
+        if (!firstBad) { firstBad = memberPhone; }
+      }
+    }
+
+    document.querySelectorAll('.family-row').forEach(function(row, idx){
+      var fn = row.querySelector('.family-first-name');
+      var age = row.querySelector('.family-age');
+      fn.classList.remove('field-invalid');
+      age.classList.remove('field-invalid');
+      if (!fn.value.trim()) {
+        errors.push('Family member ' + (idx + 1) + ': full name is required.');
+        fn.classList.add('field-invalid');
+        if (!firstBad) { firstBad = fn; }
+      }
+      if (!age.value.trim()) {
+        errors.push('Family member ' + (idx + 1) + ': age / DOB is required.');
+        age.classList.add('field-invalid');
+        if (!firstBad) { firstBad = age; }
+      } else if (!ageMeetsMinimum(age.value)) {
+        errors.push('Family member ' + (idx + 1) + ': must be at least ' + MIN_AGE + ' years old.');
+        age.classList.add('field-invalid');
+        if (!firstBad) { firstBad = age; }
+      }
+    });
+
+    if (errors.length) {
+      e.preventDefault();
+      alert(errors.join('\n'));
+      if (firstBad) { firstBad.focus(); }
+      return;
+    }
+
+    // Move each family row's values into real hidden inputs the server
+    // expects (family_first_name[], etc. — same names EnrolmentService::
+    // start() already parses for the admin form) right before submit.
+    document.querySelectorAll('.family-row').forEach(function(row){
+      var map = [
+        ['family-first-name', 'family_first_name[]'],
+        ['family-age', 'family_age[]'],
+        ['family-gender-select', 'family_gender[]'],
+        ['family-profession-value', 'family_profession[]'],
+        ['family-contact', 'family_contact[]']
+      ];
+      map.forEach(function(pair){
+        var el = row.querySelector('.' + pair[0]);
+        var hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = pair[1];
+        hidden.value = el.value;
+        form.appendChild(hidden);
+      });
+    });
+  });
+})();
+</script>
+<?php endif; ?>
+
+<?= $this->endSection() ?>

@@ -103,7 +103,7 @@ $exportQuery   = http_build_query($_GET);
       <?php if ($activeFilters): ?>
         <a class="btn btn-ghost btn-sm" href="<?= site_url('admin/reports') ?>">Clear filters</a>
       <?php endif; ?>
-      <?php if ($canExport || $canExportKendriyaAdmin): ?>
+      <?php if ($canExport): ?>
       <?php /* target="_blank" sends the download through the full browser
          instead of the standalone PWA window — a plain same-window
          navigation to a file response can fail silently (no file, no

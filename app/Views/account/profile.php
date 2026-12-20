@@ -46,6 +46,38 @@
 </div>
 
 <div class="panel" style="max-width:520px">
+  <div class="panel-title" style="margin-bottom:4px">My Registration Link</div>
+  <p class="panel-note" style="margin-bottom:12px">Share this link with anyone who wants to become a Hithachintak -- they fill in their own details and pay online themselves, and it counts toward your own registrations automatically.</p>
+  <?php if (! empty($user->referral_token)): ?>
+    <div class="field">
+      <input class="f-input" id="referralLinkInput" value="<?= esc(base_url('r/' . $user->referral_token)) ?>" readonly onclick="this.select()">
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" id="copyReferralLinkBtn">Copy link</button>
+    <script <?= csp_script_nonce() ?>>
+    (function(){
+      var btn = document.getElementById('copyReferralLinkBtn');
+      var input = document.getElementById('referralLinkInput');
+      if (!btn) { return; }
+      btn.addEventListener('click', function(){
+        input.select();
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(input.value).then(function(){
+            btn.textContent = 'Copied!';
+            setTimeout(function(){ btn.textContent = 'Copy link'; }, 1500);
+          });
+        }
+      });
+    })();
+    </script>
+  <?php else: ?>
+    <form action="<?= site_url('account/generate-referral-link') ?>" method="post">
+      <?= csrf_field() ?>
+      <button type="submit" class="btn btn-primary btn-sm">Generate my registration link</button>
+    </form>
+  <?php endif; ?>
+</div>
+
+<div class="panel" style="max-width:520px">
   <div class="panel-title" style="margin-bottom:12px">Change Password</div>
   <form action="<?= site_url('account/change-password') ?>" method="post">
     <?= csrf_field() ?>

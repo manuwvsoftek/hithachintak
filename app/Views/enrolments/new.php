@@ -107,6 +107,7 @@
       <div class="field">
         <label class="f-label"><?= esc($t['ageOrDobLabel']) ?> <span class="required-mark">*</span></label>
         <input class="f-input" id="ageOrDob" name="age_or_dob" value="<?= esc(old('age_or_dob') ?? '') ?>" placeholder="<?= esc($t['agePlaceholder']) ?>" required>
+        <div style="font-size:11px;color:var(--ink-faint);margin-top:3px" id="ageHelp"></div>
       </div>
      <div class="field">
         <label class="f-label"><?= esc($t['gender']) ?> <span class="required-mark">*</span></label>
@@ -139,9 +140,9 @@
         <input class="f-input" id="emailInput" type="email" name="email" value="<?= esc(old('email') ?? '') ?>" placeholder="<?= esc($t['emailHelp']) ?>">
       </div>
       <div class="field" id="panField" style="display:none">
-        <label class="f-label">PAN <span class="required-mark">*</span></label>
+        <label class="f-label">PAN <span class="required-mark" id="panRequiredMark">*</span></label>
         <input class="f-input" name="member_pan" id="memberPan" value="<?= esc(old('member_pan') ?? '') ?>" maxlength="10" placeholder="AAAAA9999A" style="text-transform:uppercase">
-        <div style="font-size:11px;color:var(--ink-faint);margin-top:3px"><?= esc($t['panRequiredNote']) ?></div>
+        <div style="font-size:11px;color:var(--ink-faint);margin-top:3px" id="panHelpNote"><?= esc($t['panRequiredNote']) ?></div>
       </div>
       <div class="field" style="grid-column:1/-1">
         <label class="f-label"><?= esc($t['address'] ?? 'Address') ?> <span class="required-mark">*</span></label>
@@ -153,10 +154,12 @@
       </div>
     </div>
 
-    <div class="section-label" style="margin:16px 0 10px;font-size:11px;font-weight:800;color:var(--blue-700);text-transform:uppercase"><?= esc($t['addFamily']) ?></div>
-    <div style="font-size:11px;color:var(--ink-faint);margin-bottom:8px" id="familyMembersNote"></div>
-    <div id="familyList"></div>
-    <button type="button" class="btn btn-ghost btn-sm" id="addFamilyBtn" style="background:var(--blue-100);color:var(--blue-700)"><?= esc($t['addPerson']) ?></button>
+    <div id="familySection">
+      <div class="section-label" style="margin:16px 0 10px;font-size:11px;font-weight:800;color:var(--blue-700);text-transform:uppercase"><?= esc($t['addFamily']) ?></div>
+      <div style="font-size:11px;color:var(--ink-faint);margin-bottom:8px" id="familyMembersNote"></div>
+      <div id="familyList"></div>
+      <button type="button" class="btn btn-ghost btn-sm" id="addFamilyBtn" style="background:var(--blue-100);color:var(--blue-700)"><?= esc($t['addPerson']) ?></button>
+    </div>
 
     <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:20px;padding-top:16px;border-top:1px solid var(--border-soft)">
       <div>
@@ -203,18 +206,26 @@
   var T_GENDER = <?= json_encode($t['gender']) ?>;
   // Hithachintak: ₹{rate} per person (head of family + each additional
   // member), capped at 9 additional members. Autopay: bounded between the
-  // programme's own minimum and this hard monthly ceiling.
+  // programme's own minimum and this hard monthly ceiling. PAN_THRESHOLD:
+  // for every non-Hithachintak, non-recurring programme, PAN becomes
+  // mandatory once the amount crosses this (donation-compliance rule) —
+  // see EnrolmentController::prepareEnrolmentData()'s identical check,
+  // the actual authoritative one this only mirrors for instant feedback.
   var MAX_FAMILY_MEMBERS = 9;
   var AUTOPAY_MAX_AMOUNT = 5000;
+  var PAN_THRESHOLD = 2000;
+  var MIN_AGE = 15;
 
   var form = document.getElementById('enrolForm');
   var draftIdInput = document.getElementById('draftIdInput');
   var autosaveNote = document.getElementById('autosaveNote');
+  var familySection = document.getElementById('familySection');
   var panField = document.getElementById('panField');
   var memberPan = document.getElementById('memberPan');
   var memberFirstName = document.getElementById('memberFirstName');
   var memberLastName = document.getElementById('memberLastName');
   var ageOrDob = document.getElementById('ageOrDob');
+  var ageHelp = document.getElementById('ageHelp');
   var memberPhone = document.getElementById('memberPhone');
   var phoneNote = document.getElementById('phoneNote');
   var emailInput = document.getElementById('emailInput');
@@ -323,14 +334,30 @@
     amountHelp.textContent = '₹' + rate + ' × (1 ' + T_HEAD_OF_FAMILY + ' + ' + count + ' ' + (count === 1 ? T_ADDITIONAL_MEMBER : T_ADDITIONAL_MEMBERS) + ') = ₹' + total + '.';
   }
 
+  // ---- PAN: required for a recurring (Autopay) programme regardless of
+  // amount, or for any other non-Hithachintak programme once the amount
+  // crosses PAN_THRESHOLD — mirrors EnrolmentController::
+  // prepareEnrolmentData()'s own rule, which is the authoritative check
+  // this only anticipates for instant feedback. ----
+  function updatePanRequirement(){
+    var chip = document.querySelector('#programmeChips .chip.selected');
+    if (!chip) { return; }
+    var recurring = chip.dataset.recurring === '1';
+    var isHc = chip.dataset.code === 'hc';
+    var amount = parseFloat(amountInput.value || '0');
+    var required = recurring || (!isHc && amount > PAN_THRESHOLD);
+
+    panField.style.display = required ? '' : 'none';
+    memberPan.required = required;
+    if (isHc) { memberPan.value = ''; }
+  }
+
   function applyProgramme(chip){
     var recurring = chip.dataset.recurring === '1';
     var isHc = chip.dataset.code === 'hc';
     var minAmount = chip.dataset.minAmount || '0';
 
-    panField.style.display = recurring ? '' : 'none';
-    memberPan.required = recurring;
-    if (!recurring) { memberPan.value = ''; }
+    updatePanRequirement();
 
     // A recurring Autopay mandate is always set up online — there's no
     // such thing as cash-collecting a monthly mandate.
@@ -339,7 +366,13 @@
     cashModeChip.style.pointerEvents = recurring ? 'none' : '';
     if (recurring) { selectPaymentMode('online'); }
 
-    familyMembersNote.style.display = isHc ? '' : 'none';
+    // Family members and the minimum-age floor are both Hithachintak-only
+    // — every other programme hides the family section entirely (the
+    // server drops anything submitted there regardless, but there's no
+    // reason to show it) and drops the age floor down to "just required",
+    // same relaxation EnrolmentController::prepareEnrolmentData() applies.
+    familySection.style.display = isHc ? '' : 'none';
+    ageHelp.textContent = isHc ? ('Must be at least ' + MIN_AGE + ' years old.') : '';
 
     if (isHc) {
       amountInput.readOnly = true;
@@ -371,6 +404,7 @@
     if (chip && chip.dataset.recurring === '1' && amountInput.value !== '' && parseFloat(amountInput.value) > AUTOPAY_MAX_AMOUNT) {
       amountInput.value = AUTOPAY_MAX_AMOUNT;
     }
+    updatePanRequirement();
   });
 
   document.querySelectorAll('#programmeChips .chip').forEach(function(chip){
@@ -543,7 +577,6 @@
     // ---- Minimum age: "Age / DOB" accepts either a plain age or a date of
   // birth in a few common formats — this mirrors AgeParser.php so the
   // instant client-side check and the server's authoritative one agree. ----
-  var MIN_AGE = 15;
   function parsedAgeYears(value){
     value = (value || '').trim();
     if (!value) { return null; }
@@ -599,7 +632,10 @@
     }
 
     markRequired(memberFirstName, T_FIRST_NAME);
-    if (markRequired(ageOrDob, T_AGE_PLACEHOLDER) && !ageMeetsMinimum(ageOrDob.value)) {
+    // The minimum age floor is Hithachintak-only — every other programme
+    // just needs the field filled in (see EnrolmentController::
+    // prepareEnrolmentData()'s identical scoping).
+    if (markRequired(ageOrDob, T_AGE_PLACEHOLDER) && isHcSelected() && !ageMeetsMinimum(ageOrDob.value)) {
       errors.push('Must be at least ' + MIN_AGE + ' years old — enter a valid age or date of birth.');
       ageOrDob.classList.add('field-invalid');
       if (!firstBad) { firstBad = ageOrDob; }
@@ -627,26 +663,42 @@
       if (!firstBad) { firstBad = emailInput; }
     }
 
-    document.querySelectorAll('.family-row').forEach(function(row, idx){
-      var fn = row.querySelector('.family-first-name');
-      var age = row.querySelector('.family-age');
-      fn.classList.remove('field-invalid');
-      age.classList.remove('field-invalid');
-      if (!fn.value.trim()) {
-        errors.push('Family member ' + (idx + 1) + ': ' + T_FIRST_NAME + ' is required.');
-        fn.classList.add('field-invalid');
-        if (!firstBad) { firstBad = fn; }
+    if (panField.style.display !== 'none') {
+      memberPan.classList.remove('field-invalid');
+      var panValue = memberPan.value.trim().toUpperCase();
+      if (!panValue) {
+        errors.push('PAN is required for this amount/programme.');
+        memberPan.classList.add('field-invalid');
+        if (!firstBad) { firstBad = memberPan; }
+      } else if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panValue)) {
+        errors.push('Enter a valid PAN (format: AAAAA9999A).');
+        memberPan.classList.add('field-invalid');
+        if (!firstBad) { firstBad = memberPan; }
       }
-      if (!age.value.trim()) {
-        errors.push('Family member ' + (idx + 1) + ': ' + T_AGE_PLACEHOLDER + ' is required.');
-        age.classList.add('field-invalid');
-        if (!firstBad) { firstBad = age; }
-      } else if (!ageMeetsMinimum(age.value)) {
-        errors.push('Family member ' + (idx + 1) + ': must be at least ' + MIN_AGE + ' years old — enter a valid age or date of birth.');
-        age.classList.add('field-invalid');
-        if (!firstBad) { firstBad = age; }
-      }
-    });
+    }
+
+    if (isHcSelected()) {
+      document.querySelectorAll('.family-row').forEach(function(row, idx){
+        var fn = row.querySelector('.family-first-name');
+        var age = row.querySelector('.family-age');
+        fn.classList.remove('field-invalid');
+        age.classList.remove('field-invalid');
+        if (!fn.value.trim()) {
+          errors.push('Family member ' + (idx + 1) + ': ' + T_FIRST_NAME + ' is required.');
+          fn.classList.add('field-invalid');
+          if (!firstBad) { firstBad = fn; }
+        }
+        if (!age.value.trim()) {
+          errors.push('Family member ' + (idx + 1) + ': ' + T_AGE_PLACEHOLDER + ' is required.');
+          age.classList.add('field-invalid');
+          if (!firstBad) { firstBad = age; }
+        } else if (!ageMeetsMinimum(age.value)) {
+          errors.push('Family member ' + (idx + 1) + ': must be at least ' + MIN_AGE + ' years old — enter a valid age or date of birth.');
+          age.classList.add('field-invalid');
+          if (!firstBad) { firstBad = age; }
+        }
+      });
+    }
 
     if (errors.length) {
       alert(errors.join('\n'));
@@ -791,6 +843,7 @@
 
       if (!isHcSelected() && state.amount) { amountInput.value = state.amount; }
 
+      updatePanRequirement();
       checkPhoneDuplicate();
     });
   }

@@ -27,6 +27,7 @@ $routes->group('account', ['filter' => 'authGuard'], static function ($routes) {
     $routes->get('profile', 'AccountController::showProfile');
     $routes->post('profile', 'AccountController::updateProfile');
     $routes->post('change-password', 'AccountController::changePassword');
+    $routes->post('generate-referral-link', 'AccountController::generateReferralLink');
 });
 
 
@@ -41,6 +42,13 @@ $routes->get('h/rid=(:segment)/pdf', 'PublicReceiptController::pdf/$1');
 // --- Public phone-gated receipt lookup, an alternative to the token link above (no auth — rate-limited) ---
 $routes->get('h/lookup', 'PublicReceiptController::showLookup');
 $routes->post('h/lookup', 'PublicReceiptController::findByPhone');
+
+// --- Public Hithachintak self-registration via a Karyakarta/Admin's own personal referral link (no auth — token is a random, non-enumerable value, same pattern as the public receipt link above) ---
+$routes->get('r/(:segment)', 'PublicReferralController::showForm/$1');
+$routes->post('r/(:segment)', 'PublicReferralController::store/$1');
+$routes->get('r/(:segment)/payment/(:num)', 'PublicReferralController::showPayment/$1/$2');
+$routes->post('r/(:segment)/payment/(:num)/pay/upi', 'PublicReferralController::payUpi/$1/$2');
+$routes->get('r/(:segment)/payment/(:num)/pay/return', 'PublicReferralController::payReturn/$1/$2');
 
 // --- Public info pages, linked from the login screen (no auth) ---
 $routes->get('about', 'PagesController::about');
@@ -144,6 +152,7 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
         $routes->get('export.csv', 'ReportController::exportCsv');
         $routes->get('export.xlsx', 'ReportController::exportExcel');
         $routes->get('export.pdf', 'ReportController::exportPdf');
+        $routes->get('management-dashboard', 'ReportController::managementDashboard');
         $routes->get('hithachintak-summary', 'ReportController::hithachintakSummary');
         $routes->post('templates', 'ReportController::saveTemplate');
         $routes->post('templates/(:num)/delete', 'ReportController::deleteTemplate/$1');

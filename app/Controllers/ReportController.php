@@ -6,6 +6,7 @@ namespace App\Controllers;
 
 use App\Entities\Enrolment;
 use App\Entities\User;
+use App\Libraries\Rbac\LocationScope;
 use App\Models\CashRemittanceModel;
 use App\Models\EnrolmentFamilyMemberModel;
 use App\Models\EnrolmentModel;
@@ -48,6 +49,20 @@ class ReportController extends BaseController
     ];
 
     private const FILTER_KEYS = ['q', 'programme', 'status', 'mode', 'from', 'to', 'prant_id', 'jila_id', 'prakhand_id', 'karyakarta_id', 'karyakarta_phone', 'ayam'];
+
+    /**
+     * Mpdf has to hold the whole document's HTML in memory before it can
+     * render — unlike CSV/Excel (which write each row straight to the
+     * output stream as streamReportRows() yields it), there's no way to
+     * keep this bounded for an arbitrarily large filtered set. A full,
+     * campaign-wide export has enough enrolments to exhaust even the
+     * raised 512M limit below and crash with a fatal error, which the
+     * admin only ever sees as the generic Whoops page. Measured in
+     * enrolments (pre family-expansion) since that's a cheap COUNT —
+     * comfortably covers a single Prant/Jila/Prakhand's worth, while still
+     * catching the "export everything" click that actually crashes.
+     */
+    private const PDF_EXPORT_LIMIT = 3000;
 
     /** A filter GET param applied identically to the list, its totals, and every export format, so all four always agree. */
     private function applyFilters($model)
@@ -301,7 +316,7 @@ class ReportController extends BaseController
             // asArray() avoids hydrating every distinct row as a full
             // Entity object (EnrolmentModel's default return type) just to
             // read one bare column — with no filters narrowing this for a
-            // Super/Dev Admin, that was enough rows across 3+ weeks of
+            // Super/Dev Admin, that was enough rows across weeks of
             // campaign history to exhaust the memory limit outright.
             $userIds = array_column(
                 $this->applyFilters((new EnrolmentModel())->scopedTo($actor)->joinDetails())
@@ -314,7 +329,6 @@ class ReportController extends BaseController
         }
 
         $get = $this->request->getGet();
-         $canExportKendriyaAdmin = $actor->role === User::ROLE_KENDREEYA_ADMIN ? true : false;
 
         return view('reports/index', [
             'title'         => 'Reports',
@@ -340,8 +354,371 @@ class ReportController extends BaseController
             // other role can view, filter and save templates on this
             // page, but cannot download the underlying data. See the
             // matching guard in exportCsv()/exportExcel()/exportPdf().
-            'canExport'     => $actor->hasGlobalAccess(),
-            'canExportKendriyaAdmin'    => $canExportKendriyaAdmin,
+            'canExport'     => $actor->hasGlobalAccess() || $actor->role === User::ROLE_KENDREEYA_ADMIN,
+        ]);
+    }
+
+    /**
+     * A leaderboard-style Hithachintak summary for one Prant — total
+     * headcount per Jila/Prakhand (rolling up to a Jila subtotal) plus
+     * each Prakhand's single highest-collecting Karyakarta, cumulative
+     * up to a chosen date. Deliberately separate from the main Reports
+     * list above: a rollup-and-leaderboard shape, not a flat filtered
+     * row list, so it doesn't fit applyFilters()/FIELD_CATALOG at all.
+     *
+     * Every Jila/Prakhand under the Prant is shown even with zero
+     * enrolments so far (left-joined from the location tables, not
+     * derived from which ones happen to appear in the enrolment data),
+     * matching how this has always been reported manually.
+     */
+    public function hithachintakSummary()
+    {
+        $actor = $this->currentUser();
+
+        $prantModel = new PrantModel();
+        if ($actor->hasGlobalAccess()) {
+            $prants = $prantModel->orderBy('name', 'ASC')->findAll();
+        } else {
+            $prantIds = LocationScope::prantIds($actor);
+            $prants   = $prantIds === null
+                ? $prantModel->orderBy('name', 'ASC')->findAll()
+                : $prantModel->whereIn('id', $prantIds)->orderBy('name', 'ASC')->findAll();
+        }
+
+        $prantId = (int) ($this->request->getGet('prant_id') ?: ($prants[0]['id'] ?? 0));
+        $asOf    = (string) ($this->request->getGet('as_of') ?: date('Y-m-d'));
+
+        $jilaGroups = [];
+        $grandTotal = 0;
+
+        if ($prantId) {
+            // Every Prakhand under this Prant, grouped under its Jila —
+            // the skeleton the counts below get layered onto, so a
+            // Prakhand with zero enrolments still gets its own 0 row.
+            $locations = db_connect()->table('prakhands pk')
+                ->select('pk.id AS prakhand_id, pk.name AS prakhand_name, j.id AS jila_id, j.name AS jila_name')
+                ->join('jilas j', 'j.id = pk.jila_id')
+                ->where('j.prant_id', $prantId)
+                ->orderBy('j.name', 'ASC')
+                ->orderBy('pk.name', 'ASC')
+                ->get()->getResultArray();
+
+            foreach ($locations as $loc) {
+                $jilaId = (int) $loc['jila_id'];
+                if (! isset($jilaGroups[$jilaId])) {
+                    $jilaGroups[$jilaId] = ['jila_name' => $loc['jila_name'], 'total' => 0, 'prakhands' => []];
+                }
+                $jilaGroups[$jilaId]['prakhands'][(int) $loc['prakhand_id']] = [
+                    'prakhand_name' => $loc['prakhand_name'],
+                    'count'         => 0,
+                    'top_name'      => '—',
+                    'top_count'     => 0,
+                ];
+            }
+
+            $hcProgramme = (new ProgrammeModel())->byCode('hc');
+
+            if ($hcProgramme) {
+                // One row per Prakhand+collector — summed for that
+                // Prakhand's own total, and the single largest one is its
+                // "Highest Individual". Heads + family members, same
+                // counting convention as every other Hithachintak
+                // headcount figure in this app.
+                $perCollector = (new EnrolmentModel())
+                    ->select('enrolments.prakhand_id, enrolments.collected_by_user_id, users.name AS karyakarta_name,
+                        COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
+                    ->join('users', 'users.id = enrolments.collected_by_user_id')
+                    ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+                    ->where('enrolments.programme_id', $hcProgramme['id'])
+                    ->where('enrolments.prant_id', $prantId)
+                    ->whereIn('enrolments.status', Enrolment::RECEIPTED_STATUSES)
+                    ->where('enrolments.created_at <=', $asOf . ' 23:59:59')
+                    ->groupBy('enrolments.prakhand_id, enrolments.collected_by_user_id')
+                    ->findAll();
+
+                foreach ($perCollector as $row) {
+                    $prakhandId = (int) $row->prakhand_id;
+                    $jilaId     = null;
+                    foreach ($jilaGroups as $jId => $group) {
+                        if (isset($group['prakhands'][$prakhandId])) {
+                            $jilaId = $jId;
+                            break;
+                        }
+                    }
+                    if ($jilaId === null) {
+                        continue; // a Prakhand outside this Prant's own location tree — shouldn't happen, but never crash the report over it
+                    }
+
+                    $count = (int) $row->enrolment_count + (int) $row->family_count;
+
+                    $jilaGroups[$jilaId]['prakhands'][$prakhandId]['count'] += $count;
+                    $jilaGroups[$jilaId]['total'] += $count;
+
+                    if ($count > $jilaGroups[$jilaId]['prakhands'][$prakhandId]['top_count']) {
+                        $jilaGroups[$jilaId]['prakhands'][$prakhandId]['top_name']  = $row->karyakarta_name;
+                        $jilaGroups[$jilaId]['prakhands'][$prakhandId]['top_count'] = $count;
+                    }
+                }
+            }
+
+            foreach ($jilaGroups as $group) {
+                $grandTotal += $group['total'];
+            }
+        }
+
+        return view('reports/hithachintak_summary', [
+            'title'      => 'Hithachintak Summary',
+            'prants'     => $prants,
+            'prantId'    => $prantId,
+            'asOf'       => $asOf,
+            'jilaGroups' => $jilaGroups,
+            'grandTotal' => $grandTotal,
+        ]);
+    }
+
+    /**
+     * National leaderboard — every Prant ranked by cumulative Hithachintak
+     * headcount (heads + family members) as of a chosen date+time cutoff.
+     * Unrestricted across every Prant, unlike every other report in this
+     * app, which is always scoped to the actor's own hierarchy — Super
+     * Admin/Dev Admin only, since no other role has ever had cross-Prant
+     * visibility here. Every Prant is shown even at zero count, matching
+     * how this has always been reported manually (see the "Total Bharat"
+     * example this was built from).
+     */
+    public function nationalLeaderboard()
+    {
+        $actor = $this->currentUser();
+        if (! $actor->hasGlobalAccess()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        // datetime-local gives "YYYY-MM-DDTHH:MM" — normalize to a real
+        // datetime for the query, and keep the raw value for re-filling
+        // the <input> on redisplay.
+        $asOf   = (string) ($this->request->getGet('as_of') ?: date('Y-m-d\TH:i'));
+        $cutoff = str_replace('T', ' ', $asOf) . ':00';
+
+        $prants = (new PrantModel())->orderBy('name', 'ASC')->findAll();
+
+        $counts      = [];
+        $hcProgramme = (new ProgrammeModel())->byCode('hc');
+
+        if ($hcProgramme) {
+            $rows = (new EnrolmentModel())
+                ->select('enrolments.prant_id, COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
+                ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+                ->where('enrolments.programme_id', $hcProgramme['id'])
+                ->whereIn('enrolments.status', Enrolment::RECEIPTED_STATUSES)
+                ->where('enrolments.created_at <=', $cutoff)
+                ->groupBy('enrolments.prant_id')
+                ->findAll();
+
+            foreach ($rows as $row) {
+                $counts[(int) $row->prant_id] = (int) $row->enrolment_count + (int) $row->family_count;
+            }
+        }
+
+        $leaderboard = [];
+        foreach ($prants as $p) {
+            $leaderboard[] = ['name' => $p['name'], 'count' => $counts[(int) $p['id']] ?? 0];
+        }
+
+        usort($leaderboard, static fn ($a, $b) => $b['count'] <=> $a['count']);
+
+        $grandTotal = array_sum(array_column($leaderboard, 'count'));
+
+        return view('reports/national_leaderboard', [
+            'title'       => 'Hithachintak National Leaderboard',
+            'asOf'        => $asOf,
+            'leaderboard' => $leaderboard,
+            'grandTotal'  => $grandTotal,
+        ]);
+    }
+
+    /**
+     * A single-page "360° Management Dashboard" — KPI tiles, Prant-wise
+     * and Jila-wise breakdowns, Top 5 Karyakartas, a 7-day daily trend,
+     * payment/member mix, and a short derived-text snapshot. Super
+     * Admin/Dev Admin/Kendreeya Admin only (not scoped to any one
+     * Prant/Jila the way every other role's own view already is —
+     * exactly the two roles with a reason to see the whole picture at
+     * once). Covers every programme, not just Hithachintak, since
+     * "Total Enrolments"/"Amount Recorded" here mean the organization's
+     * whole register, same default scope as the main Reports list.
+     * Every figure is as of a chosen date (defaults to today) — a
+     * cumulative cutoff, same convention as the Hithachintak Summary and
+     * National Leaderboard reports.
+     */
+    public function managementDashboard()
+    {
+        $actor = $this->currentUser();
+        if (! $actor->hasGlobalAccess() && $actor->role !== User::ROLE_KENDREEYA_ADMIN) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        $asOf    = (string) ($this->request->getGet('as_of') ?: date('Y-m-d'));
+        $cutoff  = $asOf . ' 23:59:59';
+        $programmes = (new ProgrammeModel())->active();
+
+        // Empty = every programme (the dashboard's original scope);
+        // otherwise narrows every figure below to just this one.
+        $programmeCode = (string) ($this->request->getGet('programme') ?? '');
+        $programmeId   = null;
+        if ($programmeCode !== '') {
+            $matched     = (new ProgrammeModel())->byCode($programmeCode);
+            $programmeId = $matched['id'] ?? null;
+        }
+
+        // A fresh query builder per aggregate below — chaining further
+        // calls onto one already-executed EnrolmentModel instance carries
+        // its prior WHERE/GROUP BY state into the next query.
+        $receipted = static function () use ($cutoff, $programmeId) {
+            $q = (new EnrolmentModel())
+                ->whereIn('status', Enrolment::RECEIPTED_STATUSES)
+                ->where('created_at <=', $cutoff);
+            if ($programmeId) {
+                $q->where('programme_id', $programmeId);
+            }
+
+            return $q;
+        };
+
+        $totalEnrolments = $receipted()->countAllResults();
+        $paidRecords     = $receipted()->where('status', Enrolment::STATUS_PAID)->countAllResults();
+        $remittedRecords = $receipted()->where('status', Enrolment::STATUS_REMITTED)->countAllResults();
+
+        $sums        = $receipted()->selectSum('amount')->asArray()->first();
+        $totalAmount = (float) ($sums['amount'] ?? 0);
+
+        // asArray() throughout this method — every one of these is an
+        // aggregate (COUNT/SUM/GROUP BY), so the result set itself is
+        // always small regardless of how many enrolments underlie it, but
+        // there's no reason to hydrate a plain aggregate row as a full
+        // Enrolment entity either.
+        $karyakartaIds   = array_column($receipted()->select('collected_by_user_id')->distinct()->asArray()->findAll(), 'collected_by_user_id');
+        $karyakartaCount = count(array_filter($karyakartaIds));
+
+        $jilaIdsPresent = array_column($receipted()->where('jila_id IS NOT NULL')->select('jila_id')->distinct()->asArray()->findAll(), 'jila_id');
+        $jilaCount      = count($jilaIdsPresent);
+
+        // Prant-wise, every Prant with at least one enrolment, ranked —
+        // top 5 shown as bars, the rest folded into the percentages but
+        // not listed (matches the reference layout this was built from).
+        $prantRows  = $receipted()
+            ->select('enrolments.prant_id, COUNT(*) AS cnt', false)
+            ->groupBy('enrolments.prant_id')
+            ->orderBy('cnt', 'DESC')
+            ->asArray()->findAll();
+        $prantNames = array_column((new PrantModel())->findAll(), 'name', 'id');
+        $topPrants  = [];
+        foreach (array_slice($prantRows, 0, 5) as $row) {
+            $topPrants[] = [
+                'name'    => $prantNames[$row['prant_id']] ?? 'Unknown',
+                'count'   => (int) $row['cnt'],
+                'percent' => $totalEnrolments ? round(((int) $row['cnt']) / $totalEnrolments * 100, 1) : 0.0,
+            ];
+        }
+
+        $karyakartaRows = $receipted()
+            ->select('enrolments.collected_by_user_id, COUNT(*) AS cnt', false)
+            ->where('enrolments.collected_by_user_id IS NOT NULL')
+            ->groupBy('enrolments.collected_by_user_id')
+            ->orderBy('cnt', 'DESC')
+            ->limit(5)
+            ->asArray()->findAll();
+        $userNames = $karyakartaRows
+            ? array_column((new UserModel())->whereIn('id', array_column($karyakartaRows, 'collected_by_user_id'))->findAll(), 'name', 'id')
+            : [];
+        $topKaryakartas = array_map(
+            static fn ($r) => ['name' => $userNames[$r['collected_by_user_id']] ?? 'Unknown', 'count' => (int) $r['cnt']],
+            $karyakartaRows
+        );
+
+        $jilaRows = $receipted()
+            ->select('enrolments.jila_id, COUNT(*) AS cnt', false)
+            ->where('enrolments.jila_id IS NOT NULL')
+            ->groupBy('enrolments.jila_id')
+            ->orderBy('cnt', 'DESC')
+            ->limit(5)
+            ->asArray()->findAll();
+        $jilaNamesTop = $jilaRows
+            ? array_column((new JilaModel())->whereIn('id', array_column($jilaRows, 'jila_id'))->findAll(), 'name', 'id')
+            : [];
+        $topJilas = array_map(
+            static fn ($r) => ['name' => $jilaNamesTop[$r['jila_id']] ?? 'Unknown', 'count' => (int) $r['cnt']],
+            $jilaRows
+        );
+
+        // Daily trend, the 7 calendar days ending on $asOf — each day's
+        // own bounded range, not a GROUP BY DATE() over the whole table.
+        $trend = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $day = date('Y-m-d', strtotime($asOf . " -{$i} days"));
+            $q   = (new EnrolmentModel())
+                ->whereIn('status', Enrolment::RECEIPTED_STATUSES)
+                ->where('created_at >=', $day . ' 00:00:00')
+                ->where('created_at <=', $day . ' 23:59:59');
+            if ($programmeId) {
+                $q->where('programme_id', $programmeId);
+            }
+            $trend[] = ['date' => $day, 'label' => date('d M', strtotime($day)), 'count' => $q->countAllResults()];
+        }
+
+        $modeRows  = $receipted()->select('enrolments.payment_mode, COUNT(*) AS cnt', false)->groupBy('enrolments.payment_mode')->asArray()->findAll();
+        $upiCount  = 0;
+        $cashCount = 0;
+        foreach ($modeRows as $row) {
+            if ($row['payment_mode'] === 'cash') {
+                $cashCount += (int) $row['cnt'];
+            } else {
+                $upiCount += (int) $row['cnt'];
+            }
+        }
+
+        // Family-member count via a join, never by pulling every
+        // enrolment id into PHP first and posting it back as a giant
+        // whereIn() — exactly the pattern that's already crashed this
+        // report once on a large unfiltered set (see the Dec 2026 Show
+        // counts/Export PDF memory incident).
+        $familyMemberCount = (int) ($receipted()
+            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+            ->selectCount('efm.id', 'cnt')
+            ->asArray()->first()['cnt'] ?? 0);
+
+        $blankCount = $receipted()
+            ->groupStart()->where('jila_id', null)->orWhere('collected_by_user_id', null)->groupEnd()
+            ->countAllResults();
+
+        $peakDay = null;
+        foreach ($trend as $d) {
+            if ($peakDay === null || $d['count'] > $peakDay['count']) {
+                $peakDay = $d;
+            }
+        }
+
+        return view('reports/management_dashboard', [
+            'title'             => 'Management Dashboard',
+            'asOf'              => $asOf,
+            'programmes'        => $programmes,
+            'programmeCode'     => $programmeCode,
+            'totalEnrolments'   => $totalEnrolments,
+            'paidRecords'       => $paidRecords,
+            'remittedRecords'   => $remittedRecords,
+            'totalAmount'       => $totalAmount,
+            'karyakartaCount'   => $karyakartaCount,
+            'jilaCount'         => $jilaCount,
+            'topPrants'         => $topPrants,
+            'topKaryakartas'    => $topKaryakartas,
+            'topJilas'          => $topJilas,
+            'trend'             => $trend,
+            'upiCount'          => $upiCount,
+            'cashCount'         => $cashCount,
+            'headCount'         => $totalEnrolments,
+            'familyMemberCount' => $familyMemberCount,
+            'topPrant'          => $topPrants[0] ?? null,
+            'peakDay'           => $peakDay,
+            'blankCount'        => $blankCount,
         ]);
     }
 
@@ -385,10 +762,11 @@ class ReportController extends BaseController
         return redirect()->to('/admin/reports')->with('error', 'Template not found.');
     }
 
-    /** Export is restricted to Super Admin/Dev Admin — see canExport() usage in the view. Hiding the buttons there isn't enough on its own, since these URLs are otherwise reachable directly. */
+    /** Export is restricted to Super Admin/Dev Admin, plus Kendreeya Admin — see canExport()/the $actor->... check below for the same rule used wherever a view needs to know this without throwing. Hiding the buttons there isn't enough on its own, since these URLs are otherwise reachable directly. */
     private function requireExportAccess(): void
     {
-        if (! $this->currentUser()->hasGlobalAccess()) {
+        $actor = $this->currentUser();
+        if (! $actor->hasGlobalAccess() && $actor->role !== User::ROLE_KENDREEYA_ADMIN) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
     }
@@ -459,6 +837,16 @@ class ReportController extends BaseController
     public function exportPdf()
     {
         $this->requireExportAccess();
+
+        $actor = $this->currentUser();
+
+        $enrolmentCount = $this->applyFilters((new EnrolmentModel())->scopedTo($actor)->joinDetails())
+            ->countAllResults();
+
+        if ($enrolmentCount > self::PDF_EXPORT_LIMIT) {
+            return redirect()->back()->with('error',
+                'This filtered report has ' . number_format($enrolmentCount) . ' enrolments — too many for a PDF. Narrow the filters first, or use CSV/Excel export instead, which handle any size.');
+        }
 
         // Mpdf needs the whole HTML string up front, so unlike the CSV/
         // Excel exports this one can't avoid holding every row (and the

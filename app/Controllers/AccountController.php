@@ -22,6 +22,14 @@ class AccountController extends BaseController
         ]);
     }
 
+      public function generateReferralLink()
+    {
+        $user = $this->currentUser();
+        (new \App\Models\UserModel())->ensureReferralToken($user);
+
+        return redirect()->to('/account/profile')->with('success', 'Your registration link is ready below.');
+    }
+
     public function updateProfile()
     {
         $rules = [

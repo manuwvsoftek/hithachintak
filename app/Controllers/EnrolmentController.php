@@ -656,12 +656,27 @@ class EnrolmentController extends BaseController
             'gender'            => 'required',
         ];
 
-        // PAN is mandatory only for the Autopay Monthly Donation programme
-        // — every other programme leaves it optional (validated for format
-        // only, at the MemberModel level, if someone does supply one).
+        // PAN is mandatory for the Autopay Monthly Donation programme
+        // regardless of amount, and for every other non-Hithachintak
+        // programme once the amount crosses ₹2,000 (donation-compliance
+        // threshold) — Hithachintak's own per-person rate never reaches
+        // that on its own and is exempted here deliberately. "min" mode
+        // floors a low/blank submitted amount up to the programme's own
+        // rate before this comparison, mirroring exactly what
+        // EnrolmentService::start() itself does when resolving the real
+        // amount — never just the raw submitted figure, or a floor above
+        // ₹2,000 could go unenforced.
         $programme = (new ProgrammeModel())->byCode((string) ($post['programme_code'] ?? ''));
         if ($programme && $programme['is_recurring']) {
             $rules['member_pan'] = 'required|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
+        } elseif ($programme && $programme['code'] !== 'hc') {
+            $effectiveAmount = (float) ($post['amount'] ?? 0);
+            if (($programme['mode'] ?? null) === 'min') {
+                $effectiveAmount = max($effectiveAmount, (float) $programme['rate']);
+            }
+            if ($effectiveAmount > 2000) {
+                $rules['member_pan'] = 'required|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
+            }
         }
 
         if (! $this->validateData($post, $rules)) {
@@ -677,10 +692,12 @@ class EnrolmentController extends BaseController
             return [null, ['fields' => ['member_last_name' => 'Full name must be 250 characters or fewer.'], 'message' => null]];
         }
 
-        // Minimum age applies to every enrolled person, not just the
-        // primary member — "Age / DOB" accepts either form, so this
-        // parses whichever was typed rather than assuming a format.
-        if (! AgeParser::meetsMinimumAge($post['age_or_dob'])) {
+        // Minimum age is a Hithachintak-only restriction — every other
+        // programme has no age floor (age_or_dob is still a required
+        // field, just not held to a minimum value). "Age / DOB" accepts
+        // either form, so this parses whichever was typed rather than
+        // assuming a format.
+        if ($programme && $programme['code'] === 'hc' && ! AgeParser::meetsMinimumAge($post['age_or_dob'])) {
             return [null, ['fields' => ['age_or_dob' => 'Must be at least ' . AgeParser::MIN_AGE . ' years old — enter a valid age or date of birth.'], 'message' => null]];
         }
 
@@ -702,35 +719,41 @@ class EnrolmentController extends BaseController
             $enrolmentModel->cancelStaleAwaitingHithachintak($phoneDigits, $actor->id);
         }
 
+        // Family members are a Hithachintak-only concept (the head+family
+        // headcount this programme is built around) — every other
+        // programme drops anything submitted here, never trusting the
+        // client to have actually hidden the section (that's purely a UX
+        // nicety in the form's own JS, not a security boundary).
+        $familyMembers = [];
+        if ($programme && $programme['code'] === 'hc') {
+            $familyFirstNames  = $post['family_first_name'] ?? [];
+            $familyLastNames   = $post['family_last_name'] ?? [];
+            $familyAges        = $post['family_age'] ?? [];
+            $familyProfessions = $post['family_profession'] ?? [];
+            $familyContacts    = $post['family_contact'] ?? [];
+            $familyGenders     = $post['family_gender'] ?? [];
+            foreach ($familyFirstNames as $i => $firstName) {
+                 // A row with no name at all is an untouched extra row, not a
+                // real family member — EnrolmentService drops it silently.
+                // A row the admin actually filled in is held to the same
+                // minimum age as the primary member, as a real validation
+                // error rather than a silent drop that would otherwise lose
+                // a family member the admin thinks they successfully added.
+                if (trim((string) $firstName) !== '' && ! AgeParser::meetsMinimumAge($familyAges[$i] ?? null)) {
+                   return [null, ['fields' => ['family_age' => 'Family member ' . ($i + 1) . ': must be at least ' . AgeParser::MIN_AGE . ' years old — enter a valid age or date of birth.'], 'message' => null]];
+                }
 
-        $familyFirstNames  = $post['family_first_name'] ?? [];
-        $familyLastNames   = $post['family_last_name'] ?? [];
-        $familyAges        = $post['family_age'] ?? [];
-        $familyProfessions = $post['family_profession'] ?? [];
-        $familyContacts    = $post['family_contact'] ?? [];
-        $familyGenders     = $post['family_gender'] ?? [];
-        $familyMembers     = [];
-        foreach ($familyFirstNames as $i => $firstName) {
-             // A row with no name at all is an untouched extra row, not a
-            // real family member — EnrolmentService drops it silently.
-            // A row the admin actually filled in is held to the same
-            // minimum age as the primary member, as a real validation
-            // error rather than a silent drop that would otherwise lose
-            // a family member the admin thinks they successfully added.
-            if (trim((string) $firstName) !== '' && ! AgeParser::meetsMinimumAge($familyAges[$i] ?? null)) {
-               return [null, ['fields' => ['family_age' => 'Family member ' . ($i + 1) . ': must be at least ' . AgeParser::MIN_AGE . ' years old — enter a valid age or date of birth.'], 'message' => null]];
+                $gender = $familyGenders[$i] ?? null;
+
+                $familyMembers[] = [
+                    'first_name'     => $firstName,
+                    'last_name'      => $familyLastNames[$i] ?? null,
+                    'age_or_dob'     => $familyAges[$i] ?? null,
+                    'profession'     => $familyProfessions[$i] ?? null,
+                    'contact_number' => $familyContacts[$i] ?? null,
+                    'gender'         => in_array($gender, ['Male', 'Female', 'Other'], true) ? $gender : null,
+                ];
             }
-
-            $gender = $familyGenders[$i] ?? null;
-
-            $familyMembers[] = [
-                'first_name'     => $firstName,
-                'last_name'      => $familyLastNames[$i] ?? null,
-                'age_or_dob'     => $familyAges[$i] ?? null,
-                'profession'     => $familyProfessions[$i] ?? null,
-                'contact_number' => $familyContacts[$i] ?? null,
-                'gender'         => in_array($gender, ['Male', 'Female', 'Other'], true) ? $gender : null,
-            ];
         }
 
         return [[

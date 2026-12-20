@@ -16,12 +16,12 @@ class UserModel extends Model
     protected $useTimestamps  = true;
     protected $useSoftDeletes = true;
 
-    protected $allowedFields = [
+  protected $allowedFields = [
         'name', 'phone', 'password_hash', 'password_plain', 'role',
         'prant_id', 'jila_id', 'prakhand_id', 'scope_all',
         'address', 'aadhar_number', 'email', 'profession', 'ayam', 'dob','gender',
         'status', 'must_reset_password',
-        'last_login_at', 'created_by',
+        'last_login_at', 'created_by', 'referral_token',
     ];
 
     protected $validationRules = [
@@ -42,6 +42,26 @@ class UserModel extends Model
     public function findByPhone(string $phone): ?User
     {
         return $this->where('phone', $phone)->first();
+    }
+
+    public function findByReferralToken(string $token): ?User
+    {
+        return $this->where('referral_token', $token)->first();
+    }
+
+    public function ensureReferralToken(User $user): string
+    {
+        if (! empty($user->referral_token)) {
+            return $user->referral_token;
+        }
+
+        do {
+            $token = strtolower(bin2hex(random_bytes(5)));
+        } while ($this->where('referral_token', $token)->first());
+
+        $this->update($user->id, ['referral_token' => $token]);
+
+        return $token;
     }
 
     public function usersForRole(string $role): array
