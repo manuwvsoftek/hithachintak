@@ -24,7 +24,7 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
 <div style="background:#0f2a4a;color:#fff;border-radius:12px;padding:24px;margin-bottom:20px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px">
   <div>
     <div style="font-size:22px;font-weight:800;letter-spacing:0.5px">HITHACHINTAK ABHIYAN</div>
-    <div style="font-size:12px;opacity:0.85;margin-top:4px;text-transform:uppercase;letter-spacing:0.5px">360° Management Dashboard &middot; Consolidated Performance</div>
+    <!-- <div style="font-size:12px;opacity:0.85;margin-top:4px;text-transform:uppercase;letter-spacing:0.5px">360° Management Dashboard &middot; Consolidated Performance</div> -->
   </div>
   <div style="text-align:right">
     <form method="get" id="dashboardFilters" style="margin-bottom:6px;display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap">
@@ -60,6 +60,8 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
   <?php
     $tiles = [
       ['label' => 'Total Enrolments', 'value' => $indianNumber($totalEnrolments)],
+      ['label' => 'Family Members', 'value' => $indianNumber($familyMemberCount)],
+      ['label' => 'Total Persons', 'value' => $indianNumber($totalPersons)],
       ['label' => 'Paid Records', 'value' => $indianNumber($paidRecords) . '  (' . $pct($paidRecords, $totalEnrolments) . '%)'],
       ['label' => 'Remitted', 'value' => $indianNumber($remittedRecords) . '  (' . $pct($remittedRecords, $totalEnrolments) . '%)'],
       ['label' => 'Amount Recorded', 'value' => fmt_rupees($totalAmount)],
@@ -77,7 +79,8 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
 
 <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:16px;margin-bottom:16px" class="grid-2">
   <div class="panel">
-    <div class="panel-title" style="margin-bottom:14px">Prant-wise Enrolments</div>
+    <div class="panel-title" style="margin-bottom:2px">Prant-wise Registrations</div>
+    <div class="panel-note" style="margin-bottom:12px">Heads + family members</div>
     <?php if (! $topPrants): ?>
       <div class="panel-note">No receipted enrolments yet.</div>
     <?php endif; ?>
@@ -95,7 +98,8 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
   </div>
 
   <div class="panel">
-    <div class="panel-title" style="margin-bottom:10px">Top 5 Karyakartas</div>
+    <div class="panel-title" style="margin-bottom:2px">Top 5 Karyakartas</div>
+    <div class="panel-note" style="margin-bottom:10px">Heads + family members</div>
     <?php if (! $topKaryakartas): ?>
       <div class="panel-note">No collections yet.</div>
     <?php endif; ?>
@@ -108,7 +112,8 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
   </div>
 
   <div class="panel">
-    <div class="panel-title" style="margin-bottom:10px">Top 5 Jilas</div>
+    <div class="panel-title" style="margin-bottom:2px">Top 5 Jilas</div>
+    <div class="panel-note" style="margin-bottom:10px">Heads + family members</div>
     <?php if (! $topJilas): ?>
       <div class="panel-note">No Jila data yet.</div>
     <?php endif; ?>
@@ -123,7 +128,8 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
 
 <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:16px" class="grid-2">
   <div class="panel">
-    <div class="panel-title" style="margin-bottom:14px">Daily Enrolment Trend &middot; Last 7 Days</div>
+    <div class="panel-title" style="margin-bottom:2px">Daily Registration Trend &middot; Last 7 Days</div>
+    <div class="panel-note" style="margin-bottom:12px">Heads + family members</div>
     <?php
       $maxCount = 1;
       foreach ($trend as $d) { $maxCount = max($maxCount, $d['count']); }
@@ -199,6 +205,6 @@ $pct = static fn ($part, $total) => $total ? round($part / $total * 100, 1) : 0.
       }
   }
 ?>
-<p class="panel-note" style="margin-top:16px">Counts represent receipted enrolment records (Paid, Cash Pending Remit, Remitted) for <?= esc($programmeLabel) ?>, as of <?= esc(date('d M Y', strtotime($asOf))) ?>, 23:59. Amount is the sum of the Amount field across those records.</p>
+<p class="panel-note" style="margin-top:16px">"Total Enrolments" counts receipted enrolment records (Paid, Cash Pending Remit, Remitted) for <?= esc($programmeLabel) ?>, as of <?= esc(date('d M Y', strtotime($asOf))) ?>, 23:59 — every other count on this page (Total Persons, the Prant/Karyakarta/Jila breakdowns, the daily trend) adds each record's family members on top, same "heads + family" convention used throughout this app. Amount is the sum of the Amount field across those records.</p>
 
 <?= $this->endSection() ?>

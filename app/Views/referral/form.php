@@ -62,7 +62,7 @@
       <input class="f-input" id="memberFirstName" name="member_first_name" value="<?= esc(old('member_first_name') ?? '') ?>" required>
     </div>
     <div class="field">
-      <label class="f-label">Age / Date of birth <span class="required-mark">*</span></label>
+      <label class="f-label">Age <span class="required-mark">*</span></label>
       <input class="f-input" id="ageOrDob" name="age_or_dob" value="<?= esc(old('age_or_dob') ?? '') ?>" placeholder="e.g. 35 or 15-08-1990" required>
     </div>
     <div class="field">

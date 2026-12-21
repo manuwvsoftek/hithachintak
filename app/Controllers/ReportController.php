@@ -591,6 +591,21 @@ class ReportController extends BaseController
         $sums        = $receipted()->selectSum('amount')->asArray()->first();
         $totalAmount = (float) ($sums['amount'] ?? 0);
 
+        // Family-member count via a join, never by pulling every
+        // enrolment id into PHP first and posting it back as a giant
+        // whereIn() — exactly the pattern that's already crashed this
+        // report once on a large unfiltered set (see the Dec 2026 Show
+        // counts/Export PDF memory incident). Computed up front (moved
+        // from further down) so every figure below — the KPI tiles, the
+        // Prant/Karyakarta/Jila breakdowns, the daily trend — can use the
+        // same "heads + family members" headcount convention every other
+        // report in this app already uses, not bare enrolment-row counts.
+        $familyMemberCount = (int) ($receipted()
+            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+            ->selectCount('efm.id', 'cnt')
+            ->asArray()->first()['cnt'] ?? 0);
+        $totalPersons = $totalEnrolments + $familyMemberCount;
+
         // asArray() throughout this method — every one of these is an
         // aggregate (COUNT/SUM/GROUP BY), so the result set itself is
         // always small regardless of how many enrolments underlie it, but
@@ -602,56 +617,74 @@ class ReportController extends BaseController
         $jilaIdsPresent = array_column($receipted()->where('jila_id IS NOT NULL')->select('jila_id')->distinct()->asArray()->findAll(), 'jila_id');
         $jilaCount      = count($jilaIdsPresent);
 
-        // Prant-wise, every Prant with at least one enrolment, ranked —
-        // top 5 shown as bars, the rest folded into the percentages but
-        // not listed (matches the reference layout this was built from).
-        $prantRows  = $receipted()
-            ->select('enrolments.prant_id, COUNT(*) AS cnt', false)
+        // Prant-wise, Top Karyakartas and Top Jilas all count heads +
+        // family members per group (not just enrolment rows) — one join
+        // per group-by, combined in PHP, since the combined figure (not
+        // a single SQL column) is what each is ranked and sliced to top 5
+        // by. Every Prant/Karyakarta/Jila in scope is still fetched in
+        // one query each (cardinality bounded by how many distinct
+        // Prants/Karyakartas/Jilas exist, not by enrolment volume), so
+        // this stays a small, safe result set regardless of campaign size.
+        $prantRows = $receipted()
+            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+            ->select('enrolments.prant_id, COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
             ->groupBy('enrolments.prant_id')
-            ->orderBy('cnt', 'DESC')
             ->asArray()->findAll();
         $prantNames = array_column((new PrantModel())->findAll(), 'name', 'id');
-        $topPrants  = [];
-        foreach (array_slice($prantRows, 0, 5) as $row) {
-            $topPrants[] = [
-                'name'    => $prantNames[$row['prant_id']] ?? 'Unknown',
-                'count'   => (int) $row['cnt'],
-                'percent' => $totalEnrolments ? round(((int) $row['cnt']) / $totalEnrolments * 100, 1) : 0.0,
+        $prantWise  = [];
+        foreach ($prantRows as $row) {
+            $prantWise[] = [
+                'name'  => $prantNames[$row['prant_id']] ?? 'Unknown',
+                'count' => (int) $row['enrolment_count'] + (int) $row['family_count'],
             ];
+        }
+        usort($prantWise, static fn ($a, $b) => $b['count'] <=> $a['count']);
+        $topPrants = [];
+        foreach (array_slice($prantWise, 0, 5) as $row) {
+            $topPrants[] = $row + ['percent' => $totalPersons ? round($row['count'] / $totalPersons * 100, 1) : 0.0];
         }
 
         $karyakartaRows = $receipted()
-            ->select('enrolments.collected_by_user_id, COUNT(*) AS cnt', false)
+            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+            ->select('enrolments.collected_by_user_id, COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
             ->where('enrolments.collected_by_user_id IS NOT NULL')
             ->groupBy('enrolments.collected_by_user_id')
-            ->orderBy('cnt', 'DESC')
-            ->limit(5)
             ->asArray()->findAll();
         $userNames = $karyakartaRows
             ? array_column((new UserModel())->whereIn('id', array_column($karyakartaRows, 'collected_by_user_id'))->findAll(), 'name', 'id')
             : [];
-        $topKaryakartas = array_map(
-            static fn ($r) => ['name' => $userNames[$r['collected_by_user_id']] ?? 'Unknown', 'count' => (int) $r['cnt']],
-            $karyakartaRows
-        );
+        $karyakartaWise = [];
+        foreach ($karyakartaRows as $row) {
+            $karyakartaWise[] = [
+                'name'  => $userNames[$row['collected_by_user_id']] ?? 'Unknown',
+                'count' => (int) $row['enrolment_count'] + (int) $row['family_count'],
+            ];
+        }
+        usort($karyakartaWise, static fn ($a, $b) => $b['count'] <=> $a['count']);
+        $topKaryakartas = array_slice($karyakartaWise, 0, 5);
 
         $jilaRows = $receipted()
-            ->select('enrolments.jila_id, COUNT(*) AS cnt', false)
+            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+            ->select('enrolments.jila_id, COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
             ->where('enrolments.jila_id IS NOT NULL')
             ->groupBy('enrolments.jila_id')
-            ->orderBy('cnt', 'DESC')
-            ->limit(5)
             ->asArray()->findAll();
         $jilaNamesTop = $jilaRows
             ? array_column((new JilaModel())->whereIn('id', array_column($jilaRows, 'jila_id'))->findAll(), 'name', 'id')
             : [];
-        $topJilas = array_map(
-            static fn ($r) => ['name' => $jilaNamesTop[$r['jila_id']] ?? 'Unknown', 'count' => (int) $r['cnt']],
-            $jilaRows
-        );
+        $jilaWise = [];
+        foreach ($jilaRows as $row) {
+            $jilaWise[] = [
+                'name'  => $jilaNamesTop[$row['jila_id']] ?? 'Unknown',
+                'count' => (int) $row['enrolment_count'] + (int) $row['family_count'],
+            ];
+        }
+        usort($jilaWise, static fn ($a, $b) => $b['count'] <=> $a['count']);
+        $topJilas = array_slice($jilaWise, 0, 5);
 
         // Daily trend, the 7 calendar days ending on $asOf — each day's
         // own bounded range, not a GROUP BY DATE() over the whole table.
+        // Also heads + family members, same convention as above.
         $trend = [];
         for ($i = 6; $i >= 0; $i--) {
             $day = date('Y-m-d', strtotime($asOf . " -{$i} days"));
@@ -662,7 +695,11 @@ class ReportController extends BaseController
             if ($programmeId) {
                 $q->where('programme_id', $programmeId);
             }
-            $trend[] = ['date' => $day, 'label' => date('d M', strtotime($day)), 'count' => $q->countAllResults()];
+            $dayRow = $q->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+                ->select('COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
+                ->asArray()->first();
+            $dayCount = (int) ($dayRow['enrolment_count'] ?? 0) + (int) ($dayRow['family_count'] ?? 0);
+            $trend[]  = ['date' => $day, 'label' => date('d M', strtotime($day)), 'count' => $dayCount];
         }
 
         $modeRows  = $receipted()->select('enrolments.payment_mode, COUNT(*) AS cnt', false)->groupBy('enrolments.payment_mode')->asArray()->findAll();
@@ -675,16 +712,6 @@ class ReportController extends BaseController
                 $upiCount += (int) $row['cnt'];
             }
         }
-
-        // Family-member count via a join, never by pulling every
-        // enrolment id into PHP first and posting it back as a giant
-        // whereIn() — exactly the pattern that's already crashed this
-        // report once on a large unfiltered set (see the Dec 2026 Show
-        // counts/Export PDF memory incident).
-        $familyMemberCount = (int) ($receipted()
-            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
-            ->selectCount('efm.id', 'cnt')
-            ->asArray()->first()['cnt'] ?? 0);
 
         $blankCount = $receipted()
             ->groupStart()->where('jila_id', null)->orWhere('collected_by_user_id', null)->groupEnd()
@@ -703,6 +730,7 @@ class ReportController extends BaseController
             'programmes'        => $programmes,
             'programmeCode'     => $programmeCode,
             'totalEnrolments'   => $totalEnrolments,
+            'totalPersons'      => $totalPersons,
             'paidRecords'       => $paidRecords,
             'remittedRecords'   => $remittedRecords,
             'totalAmount'       => $totalAmount,
@@ -719,6 +747,91 @@ class ReportController extends BaseController
             'topPrant'          => $topPrants[0] ?? null,
             'peakDay'           => $peakDay,
             'blankCount'        => $blankCount,
+        ]);
+    }
+
+    /**
+     * Surfaces every real merchant account (identified by its own
+     * provider+merchant_id — stored in plaintext already, app_id/
+     * secret_key are the only encrypted fields, so this never touches
+     * Vault::decrypt() at all) that more than one Prant's gateway_
+     * credentials row currently points at — exactly the "Prant A's own
+     * gateway wasn't active yet, so it was temporarily set up to collect
+     * through Prant B's real merchant account" situation. For each such
+     * shared account, shows every sharing Prant's own total collected
+     * through that gateway, side by side, so whoever reconciles the
+     * settlement can see what's owed to which Prant.
+     *
+     * This still only reports the CURRENT sharing state, not a past one
+     * — if a Prant's credentials have already been switched back to its
+     * own, it won't show up here anymore even though it shared an
+     * account earlier. SettingsController::savePayment() now logs each
+     * save's merchant_id/environment before and after (see its own
+     * audit entry), so a past window can be reconstructed from
+     * audit_log directly when needed — this report itself doesn't do
+     * that lookup. Super Admin/Dev Admin only — this
+     * is settlement/reconciliation information, not a general report.
+     */
+    public function sharedGatewayAccounts()
+    {
+        $actor = $this->currentUser();
+        if (! $actor->hasGlobalAccess()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        $asOf   = (string) ($this->request->getGet('as_of') ?: date('Y-m-d'));
+        $cutoff = $asOf . ' 23:59:59';
+
+        $allCreds = (new \App\Models\GatewayCredentialModel())
+            ->where('merchant_id IS NOT NULL')
+            ->where('merchant_id !=', '')
+            ->findAll();
+
+        $groups = [];
+        foreach ($allCreds as $row) {
+            $key = $row['provider'] . '|' . $row['merchant_id'];
+            $groups[$key]['provider']     = $row['provider'];
+            $groups[$key]['merchant_id']  = $row['merchant_id'];
+            $groups[$key]['prant_ids'][]  = (int) $row['prant_id'];
+        }
+
+        $sharedGroups = array_values(array_filter(
+            $groups,
+            static fn ($g) => count(array_unique($g['prant_ids'])) > 1
+        ));
+
+        $prantNames = array_column((new PrantModel())->findAll(), 'name', 'id');
+
+        $report = [];
+        foreach ($sharedGroups as $g) {
+            $rows = [];
+            foreach (array_unique($g['prant_ids']) as $pid) {
+                $sum = (new EnrolmentModel())
+                    ->whereIn('status', Enrolment::RECEIPTED_STATUSES)
+                    ->where('prant_id', $pid)
+                    ->where('payment_gateway', $g['provider'])
+                    ->where('created_at <=', $cutoff)
+                    ->selectSum('amount')
+                    ->asArray()->first();
+                $rows[] = [
+                    'prant_id'   => $pid,
+                    'prant_name' => $prantNames[$pid] ?? 'Unknown',
+                    'amount'     => (float) ($sum['amount'] ?? 0),
+                ];
+            }
+            usort($rows, static fn ($a, $b) => $b['amount'] <=> $a['amount']);
+
+            $report[] = [
+                'provider' => $g['provider'],
+                'prants'   => $rows,
+                'total'    => array_sum(array_column($rows, 'amount')),
+            ];
+        }
+
+        return view('reports/shared_gateway_accounts', [
+            'title'  => 'Shared Gateway Accounts',
+            'asOf'   => $asOf,
+            'report' => $report,
         ]);
     }
 

@@ -299,14 +299,27 @@ class SettingsController extends BaseController
             return redirect()->to('/admin/settings/payment')->with('error', 'Unknown gateway provider.');
         }
 
-        (new GatewayCredentialModel())->saveForPrant($prantId, $provider, [
+        $credModel = new GatewayCredentialModel();
+
+         $before = $credModel->forPrant($prantId, $provider);
+
+        $credModel->saveForPrant($prantId, $provider, [
             'app_id'      => $this->request->getPost('app_id'),
             'secret_key'  => $this->request->getPost('secret_key'),
             'merchant_id' => $this->request->getPost('merchant_id'),
             'environment' => $this->request->getPost('environment') ?: 'sandbox',
         ]);
 
-        (new AuditLogModel())->record($this->currentUser()->id, 'gateway_configured', 'prant', $prantId, ['provider' => $provider]);
+        $after = $credModel->forPrant($prantId, $provider);
+
+        (new AuditLogModel())->record($this->currentUser()->id, 'gateway_configured', 'prant', $prantId, [
+            'provider'            => $provider,
+            'merchant_id_before'  => $before['merchant_id'] ?? null,
+            'merchant_id_after'   => $after['merchant_id'] ?? null,
+            'environment_before'  => $before['environment'] ?? null,
+            'environment_after'   => $after['environment'] ?? null,
+            'credentials_changed' => $this->request->getPost('app_id') !== null && $this->request->getPost('app_id') !== '',
+        ]);
 
         return redirect()->to('/admin/settings/payment')->with('success', ucfirst($provider) . ' gateway saved and verified. It stays off at checkout until you switch it on below.');
     }

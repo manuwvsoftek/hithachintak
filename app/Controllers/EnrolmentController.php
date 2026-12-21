@@ -656,25 +656,23 @@ class EnrolmentController extends BaseController
             'gender'            => 'required',
         ];
 
-        // PAN is mandatory for the Autopay Monthly Donation programme
-        // regardless of amount, and for every other non-Hithachintak
-        // programme once the amount crosses ₹2,000 (donation-compliance
-        // threshold) — Hithachintak's own per-person rate never reaches
-        // that on its own and is exempted here deliberately. "min" mode
-        // floors a low/blank submitted amount up to the programme's own
-        // rate before this comparison, mirroring exactly what
-        // EnrolmentService::start() itself does when resolving the real
-        // amount — never just the raw submitted figure, or a floor above
-        // ₹2,000 could go unenforced.
+        // PAN requirement is configurable per programme (Masters →
+        // Programmes → Edit, pan_threshold) — null means never required
+        // by amount; a numeric value means required once the (effective,
+        // floor-applied) amount exceeds it, e.g. 0 for "always" (every
+        // real amount is > 0) or 2,000 for the usual donation-compliance
+        // threshold. "min" mode floors a low/blank submitted amount up to
+        // the programme's own rate before this comparison, mirroring
+        // exactly what EnrolmentService::start() itself does when
+        // resolving the real amount — never just the raw submitted
+        // figure, or a floor above the threshold could go unenforced.
         $programme = (new ProgrammeModel())->byCode((string) ($post['programme_code'] ?? ''));
-        if ($programme && $programme['is_recurring']) {
-            $rules['member_pan'] = 'required|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
-        } elseif ($programme && $programme['code'] !== 'hc') {
+        if ($programme && $programme['pan_threshold'] !== null) {
             $effectiveAmount = (float) ($post['amount'] ?? 0);
             if (($programme['mode'] ?? null) === 'min') {
                 $effectiveAmount = max($effectiveAmount, (float) $programme['rate']);
             }
-            if ($effectiveAmount > 2000) {
+            if ($effectiveAmount > (float) $programme['pan_threshold']) {
                 $rules['member_pan'] = 'required|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
             }
         }
@@ -692,13 +690,17 @@ class EnrolmentController extends BaseController
             return [null, ['fields' => ['member_last_name' => 'Full name must be 250 characters or fewer.'], 'message' => null]];
         }
 
-        // Minimum age is a Hithachintak-only restriction — every other
-        // programme has no age floor (age_or_dob is still a required
-        // field, just not held to a minimum value). "Age / DOB" accepts
-        // either form, so this parses whichever was typed rather than
-        // assuming a format.
-        if ($programme && $programme['code'] === 'hc' && ! AgeParser::meetsMinimumAge($post['age_or_dob'])) {
-            return [null, ['fields' => ['age_or_dob' => 'Must be at least ' . AgeParser::MIN_AGE . ' years old — enter a valid age or date of birth.'], 'message' => null]];
+        // Minimum age is configurable per programme (Masters →
+        // Programmes → Edit, min_age) — null/0 means no floor at all
+        // (age_or_dob is still a required field, just not held to a
+        // minimum value). "Age / DOB" accepts either form, so this
+        // parses whichever was typed rather than assuming a format.
+        $programmeMinAge = $programme ? (int) ($programme['min_age'] ?? 0) : 0;
+        if ($programmeMinAge > 0) {
+            $age = AgeParser::yearsFromInput($post['age_or_dob']);
+            if ($age === null || $age < $programmeMinAge) {
+                return [null, ['fields' => ['age_or_dob' => 'Must be at least ' . $programmeMinAge . ' years old — enter a valid age or date of birth.'], 'message' => null]];
+            }
         }
 
         // A Hithachintak-registered number can't be reused as the primary
@@ -719,13 +721,14 @@ class EnrolmentController extends BaseController
             $enrolmentModel->cancelStaleAwaitingHithachintak($phoneDigits, $actor->id);
         }
 
-        // Family members are a Hithachintak-only concept (the head+family
-        // headcount this programme is built around) — every other
-        // programme drops anything submitted here, never trusting the
-        // client to have actually hidden the section (that's purely a UX
-        // nicety in the form's own JS, not a security boundary).
+        // Family members are a per-programme concept now (Masters →
+        // Programmes → Edit, supports_family_members) — any programme
+        // that doesn't support it drops anything submitted here, never
+        // trusting the client to have actually hidden the section (that's
+        // purely a UX nicety in the form's own JS, not a security
+        // boundary).
         $familyMembers = [];
-        if ($programme && $programme['code'] === 'hc') {
+        if ($programme && ! empty($programme['supports_family_members'])) {
             $familyFirstNames  = $post['family_first_name'] ?? [];
             $familyLastNames   = $post['family_last_name'] ?? [];
             $familyAges        = $post['family_age'] ?? [];
@@ -736,11 +739,15 @@ class EnrolmentController extends BaseController
                  // A row with no name at all is an untouched extra row, not a
                 // real family member — EnrolmentService drops it silently.
                 // A row the admin actually filled in is held to the same
-                // minimum age as the primary member, as a real validation
+                // minimum age as the primary member (same programme-
+                // configurable floor, see above), as a real validation
                 // error rather than a silent drop that would otherwise lose
                 // a family member the admin thinks they successfully added.
-                if (trim((string) $firstName) !== '' && ! AgeParser::meetsMinimumAge($familyAges[$i] ?? null)) {
-                   return [null, ['fields' => ['family_age' => 'Family member ' . ($i + 1) . ': must be at least ' . AgeParser::MIN_AGE . ' years old — enter a valid age or date of birth.'], 'message' => null]];
+                if (trim((string) $firstName) !== '' && $programmeMinAge > 0) {
+                    $famAge = AgeParser::yearsFromInput($familyAges[$i] ?? null);
+                    if ($famAge === null || $famAge < $programmeMinAge) {
+                        return [null, ['fields' => ['family_age' => 'Family member ' . ($i + 1) . ': must be at least ' . $programmeMinAge . ' years old — enter a valid age or date of birth.'], 'message' => null]];
+                    }
                 }
 
                 $gender = $familyGenders[$i] ?? null;

@@ -12,7 +12,10 @@ class ProgrammeModel extends Model
     protected $primaryKey     = 'id';
     protected $returnType     = 'array';
     protected $useTimestamps  = true;
-    protected $allowedFields  = ['code', 'name', 'mode', 'rate', 'is_recurring', 'status', 'sort_order'];
+    protected $allowedFields  = [
+        'code', 'name', 'mode', 'rate', 'is_recurring', 'status', 'sort_order',
+        'min_age', 'supports_family_members', 'pan_threshold',
+    ];
 
     protected $validationRules = [
         'code' => 'required|alpha_dash|max_length[10]|is_unique[programmes.code,id,{id}]',

@@ -74,7 +74,7 @@
     <div class="chip-row" id="programmeChips">
       <?php foreach ($programmes as $p): ?>
         <?php $isSelected = $p['code'] === $selectedProgrammeCode; ?>
-        <label class="chip <?= $isSelected ? 'selected' : '' ?>" data-code="<?= esc($p['code']) ?>" data-recurring="<?= $p['is_recurring'] ? '1' : '0' ?>" data-min-amount="<?= esc($p['rate'] ?? '0') ?>">
+        <label class="chip <?= $isSelected ? 'selected' : '' ?>" data-code="<?= esc($p['code']) ?>" data-recurring="<?= $p['is_recurring'] ? '1' : '0' ?>" data-min-amount="<?= esc($p['rate'] ?? '0') ?>" data-min-age="<?= esc($p['min_age'] ?? '') ?>" data-supports-family="<?= ! empty($p['supports_family_members']) ? '1' : '0' ?>" data-pan-threshold="<?= esc($p['pan_threshold'] ?? '') ?>">
           <input type="radio" name="programme_code" value="<?= esc($p['code']) ?>" style="display:none" <?= $isSelected ? 'checked' : '' ?>>
           <?= esc($p['name']) ?><?= $p['mode'] === 'min' ? ' (min ' . fmt_rupees($p['rate']) . ($p['is_recurring'] ? '/month' : '') . ')' : '' ?>
         </label>
@@ -205,16 +205,15 @@
   ]) ?>;
   var T_GENDER = <?= json_encode($t['gender']) ?>;
   // Hithachintak: ₹{rate} per person (head of family + each additional
-  // member), capped at 9 additional members. Autopay: bounded between the
-  // programme's own minimum and this hard monthly ceiling. PAN_THRESHOLD:
-  // for every non-Hithachintak, non-recurring programme, PAN becomes
-  // mandatory once the amount crosses this (donation-compliance rule) —
-  // see EnrolmentController::prepareEnrolmentData()'s identical check,
-  // the actual authoritative one this only mirrors for instant feedback.
+  // member), capped at 9 additional members — a pricing model unique to
+  // this one programme, still hardcoded to data-code === 'hc' below.
+  // Autopay: bounded between the programme's own minimum and this hard
+  // monthly ceiling. Minimum age, family-member support and the PAN
+  // amount-threshold are all configurable per programme instead (Masters
+  // → Programmes → Edit) — read from each chip's own data-min-age/
+  // data-supports-family/data-pan-threshold, not fixed constants.
   var MAX_FAMILY_MEMBERS = 9;
   var AUTOPAY_MAX_AMOUNT = 5000;
-  var PAN_THRESHOLD = 2000;
-  var MIN_AGE = 15;
 
   var form = document.getElementById('enrolForm');
   var draftIdInput = document.getElementById('draftIdInput');
@@ -334,18 +333,19 @@
     amountHelp.textContent = '₹' + rate + ' × (1 ' + T_HEAD_OF_FAMILY + ' + ' + count + ' ' + (count === 1 ? T_ADDITIONAL_MEMBER : T_ADDITIONAL_MEMBERS) + ') = ₹' + total + '.';
   }
 
-  // ---- PAN: required for a recurring (Autopay) programme regardless of
-  // amount, or for any other non-Hithachintak programme once the amount
-  // crosses PAN_THRESHOLD — mirrors EnrolmentController::
-  // prepareEnrolmentData()'s own rule, which is the authoritative check
-  // this only anticipates for instant feedback. ----
+  // ---- PAN: required once the amount exceeds this programme's own
+  // configured pan_threshold (blank/missing = never required by amount)
+  // — mirrors EnrolmentController::prepareEnrolmentData()'s own rule,
+  // which is the authoritative check this only anticipates for instant
+  // feedback. A recurring Autopay programme reaches the same result by
+  // having its threshold set to 0 (every real amount is > 0). ----
   function updatePanRequirement(){
     var chip = document.querySelector('#programmeChips .chip.selected');
     if (!chip) { return; }
-    var recurring = chip.dataset.recurring === '1';
     var isHc = chip.dataset.code === 'hc';
+    var panThresholdRaw = chip.dataset.panThreshold;
     var amount = parseFloat(amountInput.value || '0');
-    var required = recurring || (!isHc && amount > PAN_THRESHOLD);
+    var required = panThresholdRaw !== '' && amount > parseFloat(panThresholdRaw);
 
     panField.style.display = required ? '' : 'none';
     memberPan.required = required;
@@ -356,6 +356,8 @@
     var recurring = chip.dataset.recurring === '1';
     var isHc = chip.dataset.code === 'hc';
     var minAmount = chip.dataset.minAmount || '0';
+    var supportsFamily = chip.dataset.supportsFamily === '1';
+    var minAge = chip.dataset.minAge ? parseInt(chip.dataset.minAge, 10) : 0;
 
     updatePanRequirement();
 
@@ -366,13 +368,15 @@
     cashModeChip.style.pointerEvents = recurring ? 'none' : '';
     if (recurring) { selectPaymentMode('online'); }
 
-    // Family members and the minimum-age floor are both Hithachintak-only
-    // — every other programme hides the family section entirely (the
+    // Family members and the minimum-age floor are both configurable per
+    // programme now (Masters → Programmes → Edit) — a programme that
+    // doesn't support family members hides the section entirely (the
     // server drops anything submitted there regardless, but there's no
-    // reason to show it) and drops the age floor down to "just required",
-    // same relaxation EnrolmentController::prepareEnrolmentData() applies.
-    familySection.style.display = isHc ? '' : 'none';
-    ageHelp.textContent = isHc ? ('Must be at least ' + MIN_AGE + ' years old.') : '';
+    // reason to show it), and a zero/blank minimum age drops the floor
+    // down to "just required", same relaxation EnrolmentController::
+    // prepareEnrolmentData() applies.
+    familySection.style.display = supportsFamily ? '' : 'none';
+    ageHelp.textContent = minAge > 0 ? ('Must be at least ' + minAge + ' years old.') : '';
 
     if (isHc) {
       amountInput.readOnly = true;
@@ -610,9 +614,9 @@
     }
     return null;
   }
-  function ageMeetsMinimum(value){
+  function ageMeetsMinimum(value, minAge){
     var age = parsedAgeYears(value);
-    return age !== null && age >= MIN_AGE;
+    return age !== null && age >= minAge;
   }
 
   // ---- Client-side validation: instant alert instead of a server round-trip ----
@@ -632,11 +636,14 @@
     }
 
     markRequired(memberFirstName, T_FIRST_NAME);
-    // The minimum age floor is Hithachintak-only — every other programme
-    // just needs the field filled in (see EnrolmentController::
-    // prepareEnrolmentData()'s identical scoping).
-    if (markRequired(ageOrDob, T_AGE_PLACEHOLDER) && isHcSelected() && !ageMeetsMinimum(ageOrDob.value)) {
-      errors.push('Must be at least ' + MIN_AGE + ' years old — enter a valid age or date of birth.');
+    // The minimum age floor is configurable per programme (Masters →
+    // Programmes → Edit) — every programme just needs the field filled
+    // in regardless (see EnrolmentController::prepareEnrolmentData()'s
+    // identical scoping).
+    var selectedChip = document.querySelector('#programmeChips .chip.selected');
+    var currentMinAge = selectedChip && selectedChip.dataset.minAge ? parseInt(selectedChip.dataset.minAge, 10) : 0;
+    if (markRequired(ageOrDob, T_AGE_PLACEHOLDER) && currentMinAge > 0 && !ageMeetsMinimum(ageOrDob.value, currentMinAge)) {
+      errors.push('Must be at least ' + currentMinAge + ' years old — enter a valid age or date of birth.');
       ageOrDob.classList.add('field-invalid');
       if (!firstBad) { firstBad = ageOrDob; }
     }
@@ -677,7 +684,7 @@
       }
     }
 
-    if (isHcSelected()) {
+    if (selectedChip && selectedChip.dataset.supportsFamily === '1') {
       document.querySelectorAll('.family-row').forEach(function(row, idx){
         var fn = row.querySelector('.family-first-name');
         var age = row.querySelector('.family-age');
@@ -692,8 +699,8 @@
           errors.push('Family member ' + (idx + 1) + ': ' + T_AGE_PLACEHOLDER + ' is required.');
           age.classList.add('field-invalid');
           if (!firstBad) { firstBad = age; }
-        } else if (!ageMeetsMinimum(age.value)) {
-          errors.push('Family member ' + (idx + 1) + ': must be at least ' + MIN_AGE + ' years old — enter a valid age or date of birth.');
+        } else if (currentMinAge > 0 && !ageMeetsMinimum(age.value, currentMinAge)) {
+          errors.push('Family member ' + (idx + 1) + ': must be at least ' + currentMinAge + ' years old — enter a valid age or date of birth.');
           age.classList.add('field-invalid');
           if (!firstBad) { firstBad = age; }
         }

@@ -153,6 +153,7 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
         $routes->get('export.xlsx', 'ReportController::exportExcel');
         $routes->get('export.pdf', 'ReportController::exportPdf');
         $routes->get('management-dashboard', 'ReportController::managementDashboard');
+        $routes->get('shared-gateway-accounts', 'ReportController::sharedGatewayAccounts');
         $routes->get('hithachintak-summary', 'ReportController::hithachintakSummary');
         $routes->post('templates', 'ReportController::saveTemplate');
         $routes->post('templates/(:num)/delete', 'ReportController::deleteTemplate/$1');
