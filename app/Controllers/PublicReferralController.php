@@ -50,16 +50,19 @@ class PublicReferralController extends BaseController
 
     /**
      * What location picker (if any) the public form needs for this link
-     * owner. A Karyakarta is always locked to one Prakhand — no picker.
-     * An Admin whose own assignment collapses to a single Prant/Jila/
-     * Prakhand (the common case) needs no picker either — same silent
-     * auto-fill as any other link. Only an Admin genuinely assigned to
-     * MORE THAN ONE Prant/Jila/Prakhand (or Super/Dev Admin, unassigned
-     * to any) gets a picker, scoped to just their own assigned locations
-     * — a small, finite, pre-rendered list (never the full location
-     * tree), so the public form never needs a login-gated location
-     * lookup endpoint. store() re-validates the submitted choice against
-     * this exact same list — never trusts a client-submitted id as-is.
+     * owner. Only Karyakarta and Prakhand Admin ever administer at the
+     * finest tier (one exact Prakhand) — for either, "locked to one"
+     * genuinely means no picker is needed at all, same silent auto-fill
+     * as any other link. Pranta/Kendreeya Admin (Prant tier) and Sub
+     * Admin (Jila tier) are never at the finest tier even when locked to
+     * a single Prant/Jila — that one Prant/Jila still spans many finer
+     * locations they administer, and the registrant could be from any of
+     * them, so they always get a picker for whatever's below their own
+     * tier, scoped to just their own assigned locations — a small,
+     * finite, pre-rendered list (never the full location tree), so the
+     * public form never needs a login-gated location lookup endpoint.
+     * store() re-validates the submitted choice against this exact same
+     * list — never trusts a client-submitted id as-is.
      *
      * 'top' is the options list for whichever tier is the entry point —
      * the owner's own restricted set for 'prant'/'jila'/'prakhand' types,
@@ -73,22 +76,50 @@ class PublicReferralController extends BaseController
      * call). store() re-derives/re-validates every id itself — never
      * trusts a client-submitted one as-is.
      *
-     * @return array{type: 'none'|'prant'|'jila'|'prakhand'|'cascade', top: list<array>, jilas: list<array>, prakhands: list<array>, prant_id: ?int, jila_id: ?int, prakhand_id: ?int}
+     * 'prantName'/'jilaName'/'prakhandName' are the resolved display names
+     * for whichever tiers are ALREADY locked/known at render time (not
+     * left to a live, user-visible select) — e.g. the fixed Prant of a
+     * single-Prant Pranta Admin, or all three for 'none'. A tier the
+     * registrant actively picks via a visible <select> needs no such
+     * name here — the select's own chosen option already shows it. Where
+     * a parent tier only becomes known once the registrant picks a
+     * narrower one it owns (e.g. a multi-Jila Sub Admin's Prant, only
+     * knowable once they pick which Jila) its *Name here stays null and
+     * 'prantNameMap'/'jilaNameMap' instead carry an id => name lookup
+     * (scoped to just the ids actually reachable from 'top') for the
+     * view's JS to resolve once that choice is made — never the full
+     * location tree.
+     *
+     * @return array{type: 'none'|'prant'|'jila'|'prakhand'|'cascade', top: list<array>, jilas: list<array>, prakhands: list<array>, prant_id: ?int, jila_id: ?int, prakhand_id: ?int, prantName: ?string, jilaName: ?string, prakhandName: ?string, prantNameMap: array<int,string>, jilaNameMap: array<int,string>}
      */
     private function buildLocationPicker(User $owner): array
     {
         $jilaModel     = new \App\Models\JilaModel();
         $prakhandModel = new \App\Models\PrakhandModel();
+        $prantModel    = new \App\Models\PrantModel();
+
+        $nameMap = static function (array $rows): array {
+            return array_combine(array_column($rows, 'id'), array_column($rows, 'name'));
+        };
 
         if ($owner->role === User::ROLE_KARYAKARTA) {
-            return ['type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [], 'prant_id' => $owner->prant_id, 'jila_id' => $owner->jila_id, 'prakhand_id' => $owner->prakhand_id];
+            $prant    = $prantModel->find($owner->prant_id);
+            $jila     = $jilaModel->find($owner->jila_id);
+            $prakhand = $prakhandModel->find($owner->prakhand_id);
+
+            return [
+                'type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [],
+                'prant_id' => $owner->prant_id, 'jila_id' => $owner->jila_id, 'prakhand_id' => $owner->prakhand_id,
+                'prantName' => $prant['name'] ?? null, 'jilaName' => $jila['name'] ?? null, 'prakhandName' => $prakhand['name'] ?? null,
+                'prantNameMap' => [], 'jilaNameMap' => [],
+            ];
         }
 
         if ($owner->hasGlobalAccess()) {
             // Unassigned to any single location, unlike every other role
             // here — the only case whose entry point is the full Prant
             // list rather than an owner-restricted slice.
-            $prants    = (new \App\Models\PrantModel())->orderBy('name', 'ASC')->findAll();
+            $prants    = $prantModel->orderBy('name', 'ASC')->findAll();
             $jilas     = $jilaModel->orderBy('name', 'ASC')->findAll();
             $prakhands = $prakhandModel->orderBy('name', 'ASC')->findAll();
 
@@ -98,18 +129,39 @@ class PublicReferralController extends BaseController
                 'jilas'     => array_map(static fn ($j) => ['id' => $j['id'], 'name' => $j['name'], 'prant_id' => $j['prant_id']], $jilas),
                 'prakhands' => array_map(static fn ($pk) => ['id' => $pk['id'], 'name' => $pk['name'], 'jila_id' => $pk['jila_id']], $prakhands),
                 'prant_id'  => null, 'jila_id' => null, 'prakhand_id' => null,
+                'prantName' => null, 'jilaName' => null, 'prakhandName' => null,
+                'prantNameMap' => [], 'jilaNameMap' => [],
             ];
         }
 
         if (in_array($owner->role, [User::ROLE_PRANTA_ADMIN, User::ROLE_KENDREEYA_ADMIN], true)) {
             $ids = \App\Libraries\Rbac\LocationScope::prantIds($owner);
             if (is_array($ids) && count($ids) === 1) {
-                return ['type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [], 'prant_id' => $ids[0], 'jila_id' => null, 'prakhand_id' => null];
+                // Locked to one Prant, but a Prant is never the finest
+                // tier — it still spans many Jilas/Prakhands the owner
+                // administers, and the registrant could be from any of
+                // them. Same picker shape as the multi-Jila Sub Admin
+                // case below ('jila' type), just scoped to the Jilas
+                // under this one fixed Prant instead of an arbitrary
+                // assigned set — the view/JS don't care which.
+                $prant     = $prantModel->find($ids[0]);
+                $jilas     = $jilaModel->where('prant_id', $ids[0])->orderBy('name', 'ASC')->findAll();
+                $jilaIds   = array_column($jilas, 'id');
+                $prakhands = $jilaIds === [] ? [] : $prakhandModel->whereIn('jila_id', $jilaIds)->orderBy('name', 'ASC')->findAll();
+
+                return [
+                    'type'      => 'jila',
+                    'top'       => array_map(static fn ($j) => ['id' => $j['id'], 'name' => $j['name'], 'prant_id' => $j['prant_id']], $jilas),
+                    'jilas'     => [],
+                    'prakhands' => array_map(static fn ($pk) => ['id' => $pk['id'], 'name' => $pk['name'], 'jila_id' => $pk['jila_id']], $prakhands),
+                    'prant_id'  => null, 'jila_id' => null, 'prakhand_id' => null,
+                    'prantName' => $prant['name'] ?? null, 'jilaName' => null, 'prakhandName' => null,
+                    'prantNameMap' => [], 'jilaNameMap' => [],
+                ];
             }
-            $prantModel = new \App\Models\PrantModel();
-            $prants     = $ids === null ? $prantModel->orderBy('name', 'ASC')->findAll() : $prantModel->whereIn('id', $ids)->orderBy('name', 'ASC')->findAll();
-            $jilas      = $jilaModel->orderBy('name', 'ASC')->findAll();
-            $prakhands  = $prakhandModel->orderBy('name', 'ASC')->findAll();
+            $prants    = $ids === null ? $prantModel->orderBy('name', 'ASC')->findAll() : $prantModel->whereIn('id', $ids)->orderBy('name', 'ASC')->findAll();
+            $jilas     = $jilaModel->orderBy('name', 'ASC')->findAll();
+            $prakhands = $prakhandModel->orderBy('name', 'ASC')->findAll();
 
             return [
                 'type'      => 'prant',
@@ -117,18 +169,43 @@ class PublicReferralController extends BaseController
                 'jilas'     => array_map(static fn ($j) => ['id' => $j['id'], 'name' => $j['name'], 'prant_id' => $j['prant_id']], $jilas),
                 'prakhands' => array_map(static fn ($pk) => ['id' => $pk['id'], 'name' => $pk['name'], 'jila_id' => $pk['jila_id']], $prakhands),
                 'prant_id'  => null, 'jila_id' => null, 'prakhand_id' => null,
+                'prantName' => null, 'jilaName' => null, 'prakhandName' => null,
+                'prantNameMap' => [], 'jilaNameMap' => [],
             ];
         }
 
         if ($owner->role === User::ROLE_SUB_ADMIN) {
             $ids = \App\Libraries\Rbac\LocationScope::jilaIds($owner);
             if (is_array($ids) && count($ids) === 1) {
-                $jila = $jilaModel->find($ids[0]);
+                // Locked to one Jila, but that Jila still spans many
+                // Prakhands the owner administers — same picker shape as
+                // the multi-Prakhand Prakhand Admin case below
+                // ('prakhand' type), just scoped to the Prakhands under
+                // this one fixed Jila.
+                $jila      = $jilaModel->find($ids[0]);
+                $prant     = $jila ? $prantModel->find($jila['prant_id']) : null;
+                $prakhands = $prakhandModel->where('jila_id', $ids[0])->orderBy('name', 'ASC')->findAll();
+                $top       = [];
+                foreach ($prakhands as $pk) {
+                    $top[] = ['id' => $pk['id'], 'name' => $pk['name'], 'jila_id' => $pk['jila_id'], 'prant_id' => $jila['prant_id'] ?? null];
+                }
 
-                return ['type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [], 'prant_id' => $jila['prant_id'] ?? null, 'jila_id' => $ids[0], 'prakhand_id' => null];
+                return [
+                    'type' => 'prakhand', 'top' => $top, 'jilas' => [], 'prakhands' => [],
+                    'prant_id' => null, 'jila_id' => null, 'prakhand_id' => null,
+                    'prantName' => $prant['name'] ?? null, 'jilaName' => $jila['name'] ?? null, 'prakhandName' => null,
+                    'prantNameMap' => [], 'jilaNameMap' => [],
+                ];
             }
             $jilas     = $ids === null ? $jilaModel->orderBy('name', 'ASC')->findAll() : $jilaModel->whereIn('id', $ids)->orderBy('name', 'ASC')->findAll();
             $prakhands = $prakhandModel->orderBy('name', 'ASC')->findAll();
+
+            // Prant isn't known until a Jila is picked (the owner's
+            // assigned Jilas can span more than one Prant) — scope the
+            // lookup map to just the Prants actually referenced above,
+            // never the full table.
+            $prantIds    = array_values(array_unique(array_column($jilas, 'prant_id')));
+            $prantNameMap = $prantIds === [] ? [] : $nameMap($prantModel->whereIn('id', $prantIds)->findAll());
 
             return [
                 'type'      => 'jila',
@@ -136,6 +213,8 @@ class PublicReferralController extends BaseController
                 'jilas'     => [],
                 'prakhands' => array_map(static fn ($pk) => ['id' => $pk['id'], 'name' => $pk['name'], 'jila_id' => $pk['jila_id']], $prakhands),
                 'prant_id'  => null, 'jila_id' => null, 'prakhand_id' => null,
+                'prantName' => null, 'jilaName' => null, 'prakhandName' => null,
+                'prantNameMap' => $prantNameMap, 'jilaNameMap' => [],
             ];
         }
 
@@ -144,8 +223,14 @@ class PublicReferralController extends BaseController
             if (is_array($ids) && count($ids) === 1) {
                 $prakhand = $prakhandModel->find($ids[0]);
                 $jila     = $prakhand ? $jilaModel->find($prakhand['jila_id']) : null;
+                $prant    = $jila ? $prantModel->find($jila['prant_id']) : null;
 
-                return ['type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [], 'prant_id' => $jila['prant_id'] ?? null, 'jila_id' => $prakhand['jila_id'] ?? null, 'prakhand_id' => $ids[0]];
+                return [
+                    'type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [],
+                    'prant_id' => $jila['prant_id'] ?? null, 'jila_id' => $prakhand['jila_id'] ?? null, 'prakhand_id' => $ids[0],
+                    'prantName' => $prant['name'] ?? null, 'jilaName' => $jila['name'] ?? null, 'prakhandName' => $prakhand['name'] ?? null,
+                    'prantNameMap' => [], 'jilaNameMap' => [],
+                ];
             }
             $prakhands = $ids === null ? $prakhandModel->orderBy('name', 'ASC')->findAll() : $prakhandModel->whereIn('id', $ids)->orderBy('name', 'ASC')->findAll();
             $top       = [];
@@ -154,11 +239,34 @@ class PublicReferralController extends BaseController
                 $top[] = ['id' => $pk['id'], 'name' => $pk['name'], 'jila_id' => $pk['jila_id'], 'prant_id' => $jila['prant_id'] ?? null];
             }
 
+            // Neither Jila nor Prant is known until a Prakhand is picked
+            // (the owner's assigned Prakhands can span more than one
+            // Jila/Prant) — scope both lookup maps to just the ids
+            // actually referenced above, never the full tables.
+            $jilaIds      = array_values(array_unique(array_column($top, 'jila_id')));
+            $prantIds     = array_values(array_unique(array_column($top, 'prant_id')));
+            $jilaNameMap  = $jilaIds === [] ? [] : $nameMap($jilaModel->whereIn('id', $jilaIds)->findAll());
+            $prantNameMap = $prantIds === [] ? [] : $nameMap($prantModel->whereIn('id', $prantIds)->findAll());
+
             // Prakhand is the finest tier — nothing left to narrow below it.
-            return ['type' => 'prakhand', 'top' => $top, 'jilas' => [], 'prakhands' => [], 'prant_id' => null, 'jila_id' => null, 'prakhand_id' => null];
+            return [
+                'type' => 'prakhand', 'top' => $top, 'jilas' => [], 'prakhands' => [],
+                'prant_id' => null, 'jila_id' => null, 'prakhand_id' => null,
+                'prantName' => null, 'jilaName' => null, 'prakhandName' => null,
+                'prantNameMap' => $prantNameMap, 'jilaNameMap' => $jilaNameMap,
+            ];
         }
 
-        return ['type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [], 'prant_id' => $owner->prant_id, 'jila_id' => $owner->jila_id, 'prakhand_id' => $owner->prakhand_id];
+        $prant = $prantModel->find($owner->prant_id);
+        $jila  = $jilaModel->find($owner->jila_id);
+        $prakhand = $prakhandModel->find($owner->prakhand_id);
+
+        return [
+            'type' => 'none', 'top' => [], 'jilas' => [], 'prakhands' => [],
+            'prant_id' => $owner->prant_id, 'jila_id' => $owner->jila_id, 'prakhand_id' => $owner->prakhand_id,
+            'prantName' => $prant['name'] ?? null, 'jilaName' => $jila['name'] ?? null, 'prakhandName' => $prakhand['name'] ?? null,
+            'prantNameMap' => [], 'jilaNameMap' => [],
+        ];
     }
 
     public function showForm($token)

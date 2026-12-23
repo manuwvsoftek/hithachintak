@@ -10,6 +10,8 @@
 <form action="<?= site_url('r/' . $token) ?>" method="post" id="referralForm" novalidate>
   <?= csrf_field() ?>
 
+  <div class="panel-note" id="locationContext" style="margin-bottom:14px;font-weight:600"></div>
+
   <div class="form-grid">
     <?php if (in_array($locationPicker['type'], ['cascade', 'prant'], true)): ?>
       <div class="field">
@@ -62,8 +64,8 @@
       <input class="f-input" id="memberFirstName" name="member_first_name" value="<?= esc(old('member_first_name') ?? '') ?>" required>
     </div>
     <div class="field">
-      <label class="f-label">Age <span class="required-mark">*</span></label>
-      <input class="f-input" id="ageOrDob" name="age_or_dob" value="<?= esc(old('age_or_dob') ?? '') ?>" placeholder="e.g. 35 or 15-08-1990" required>
+      <label class="f-label">Age<span class="required-mark">*</span></label>
+      <input class="f-input" id="ageOrDob" name="age_or_dob" value="<?= esc(old('age_or_dob') ?? '') ?>" placeholder="e.g. 35" required>
     </div>
     <div class="field">
       <label class="f-label">Gender <span class="required-mark">*</span></label>
@@ -124,6 +126,31 @@
   var MAX_FAMILY_MEMBERS = 9;
   var MIN_AGE = 15;
   var PROFESSIONS = <?= json_encode($professions) ?>;
+
+  // ---- "Registering under — Prant: X · Jila: Y · Prakhand: Z" summary,
+  // so the registrant can see whatever's already fixed by the link
+  // owner's own role, not just whatever they still need to pick. Seeded
+  // from whichever tiers are already known server-side (buildLocationPicker()'s
+  // *Name fields); each type's own change listener below fills in the
+  // rest as the registrant picks it, using the *NameMap lookups for a
+  // parent tier that only becomes known once a narrower one is chosen. ----
+  var PRANT_NAMES = <?= json_encode($locationPicker['prantNameMap']) ?>;
+  var JILA_NAMES = <?= json_encode($locationPicker['jilaNameMap']) ?>;
+  var loc = {
+    prant: <?= json_encode($locationPicker['prantName']) ?>,
+    jila: <?= json_encode($locationPicker['jilaName']) ?>,
+    prakhand: <?= json_encode($locationPicker['prakhandName']) ?>
+  };
+  var locationContextEl = document.getElementById('locationContext');
+  function renderLocationContext(){
+    var parts = [];
+    if (loc.prant) { parts.push('Prant: ' + loc.prant); }
+    if (loc.jila) { parts.push('Jila: ' + loc.jila); }
+    if (loc.prakhand) { parts.push('Prakhand: ' + loc.prakhand); }
+    locationContextEl.textContent = parts.length ? ('Registering under — ' + parts.join(' · ')) : '';
+  }
+  renderLocationContext();
+
   <?php if (in_array($locationPicker['type'], ['cascade', 'prant', 'jila'], true)): ?>
   var ALL_PRAKHANDS = <?= json_encode($locationPicker['prakhands']) ?>;
   function fillSelect(sel, items){
@@ -153,11 +180,22 @@
       var jilas = ALL_JILAS.filter(function(j){ return String(j.prant_id) === prantSelect.value; });
       fillSelect(jilaSelect, jilas);
       fillSelect(prakhandSelect, []);
+      loc.prant = prantSelect.value ? prantSelect.options[prantSelect.selectedIndex].text : null;
+      loc.jila = null; loc.prakhand = null;
+      renderLocationContext();
     });
 
     jilaSelect.addEventListener('change', function(){
       var prakhands = ALL_PRAKHANDS.filter(function(pk){ return String(pk.jila_id) === jilaSelect.value; });
       fillSelect(prakhandSelect, prakhands);
+      loc.jila = jilaSelect.value ? jilaSelect.options[jilaSelect.selectedIndex].text : null;
+      loc.prakhand = null;
+      renderLocationContext();
+    });
+
+    prakhandSelect.addEventListener('change', function(){
+      loc.prakhand = prakhandSelect.value ? prakhandSelect.options[prakhandSelect.selectedIndex].text : null;
+      renderLocationContext();
     });
   })();
   <?php elseif ($locationPicker['type'] === 'jila'): ?>
@@ -174,6 +212,17 @@
       prantHidden.value = opt ? (opt.getAttribute('data-prant-id') || '') : '';
       var prakhands = ALL_PRAKHANDS.filter(function(pk){ return String(pk.jila_id) === jilaSelect.value; });
       fillSelect(prakhandSelect, prakhands);
+      // falls back to whatever loc.prant already was (the static,
+      // pre-seeded name) when a single fixed Prant means this map is
+      // empty — the Prant can't change regardless of which Jila is picked.
+      loc.prant = (opt && PRANT_NAMES[opt.getAttribute('data-prant-id')]) || loc.prant;
+      loc.jila = jilaSelect.value ? opt.text : null;
+      loc.prakhand = null;
+      renderLocationContext();
+    });
+    prakhandSelect.addEventListener('change', function(){
+      loc.prakhand = prakhandSelect.value ? prakhandSelect.options[prakhandSelect.selectedIndex].text : null;
+      renderLocationContext();
     });
     // Prefill on a bounce-back from a failed submit, since the Jila may
     // already be selected via old() on page load.
@@ -193,6 +242,13 @@
       var opt = prakhandSelect.options[prakhandSelect.selectedIndex];
       jilaHidden.value = opt ? (opt.getAttribute('data-jila-id') || '') : '';
       prantHidden.value = opt ? (opt.getAttribute('data-prant-id') || '') : '';
+      // Each falls back to whatever loc.jila/loc.prant already was (the
+      // static, pre-seeded name) when that map is empty — a single fixed
+      // Jila/Prant can't change regardless of which Prakhand is picked.
+      loc.jila = (opt && JILA_NAMES[opt.getAttribute('data-jila-id')]) || loc.jila;
+      loc.prant = (opt && PRANT_NAMES[opt.getAttribute('data-prant-id')]) || loc.prant;
+      loc.prakhand = prakhandSelect.value ? opt.text : null;
+      renderLocationContext();
     });
     if (prakhandSelect.value) { prakhandSelect.dispatchEvent(new Event('change')); }
   })();
