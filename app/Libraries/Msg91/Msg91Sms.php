@@ -130,6 +130,22 @@ class Msg91Sms
         return $this->sendTemplate('Receipt Notification', $phone, ['alp' => $link]);
     }
 
+    /**
+     * "Namaste / Dhanyavad for your donation towards Dharma Raksha Nidhi. /
+     * Pls download receipt here: https://vhpconnect.in/drn/lookup / VISHVA
+     * HINDU PARISHAD" — the DLT-registered "DRN Receipt Notification"
+     * template (Sender ID VHPARD) is fully static text with no dynamic
+     * link or token placeholder at all: the donor looks their own receipt
+     * up by phone at drn/lookup instead, the same reason the Hithachintak
+     * template above only ever carries a token suffix rather than a full
+     * URL — a dynamic per-receipt link needs its own, separately-approved
+     * Dynamic URL CTA registration this template doesn't have.
+     */
+    public function sendDrnReceiptNotification(string $phone): bool
+    {
+        return $this->sendTemplate('DRN Receipt Notification', $phone, []);
+    }
+
     public function sendKaryakartaCredentials(string $phone, string $name, string $tempPassword): bool
     {
         return $this->sendTemplate('Karyakarta Credential Issue', $phone, ['NAME' => $name, 'PASSWORD' => $tempPassword]);

@@ -989,24 +989,41 @@ class EnrolmentService
      */
     public function sendReceiptNotifications(Enrolment $enrolment, array $channels): array
     {
-        $member = $this->members->find($enrolment->member_id);
-        $sent   = [];
-        $token  = $this->ensurePublicToken($enrolment);
-        $link   = base_url('h/rid=' . $token);
+        $member    = $this->members->find($enrolment->member_id);
+        $programme = $this->programmes->find($enrolment->programme_id);
+        $sent      = [];
+        $token     = $this->ensurePublicToken($enrolment);
+        $link      = base_url('h/rid=' . $token);
 
         if (in_array('sms', $channels, true)) {
-            // The DLT-approved SMS template already has the domain/path
+            // Each programme needs its OWN separately DLT-approved SMS
+            // template — sending Hithachintak's wording for a different
+            // programme's donation isn't just wrong copy, it's content
+            // MSG91/DLT never approved for that purpose. Route by
+            // programme code to whichever template actually exists for
+            // it; a programme with no approved template yet is simply
+            // skipped (not sent at all) rather than defaulting to
+            // Hithachintak's.
+            //
+            // Hithachintak's own template has the domain/path
             // ("https://vhpconnect.in/h/rid=") baked in as static text
             // before its ##alp## placeholder — that placeholder is only
             // the token suffix. Sending the full $link here doubles the
             // URL inside the message (".../rid=https://vhpconnect.in/rid=...")
             // which doesn't match the DLT-registered CTA pattern and gets
-            // rejected with a CTA error.
-            $ok = $this->sms->sendReceiptNotification($member['phone'], $token);
-            if ($ok) {
-                $this->enrolments->update($enrolment->id, ['receipt_sent_sms_at' => date('Y-m-d H:i:s')]);
+            // rejected with a CTA error. DRN's template needs no link at
+            // all — it's fully static, pointing the donor at drn/lookup.
+            $ok = match ($programme['code'] ?? null) {
+                'hc'    => $this->sms->sendReceiptNotification($member['phone'], $token),
+                'drn'   => $this->sms->sendDrnReceiptNotification($member['phone']),
+                default => null,
+            };
+            if ($ok !== null) {
+                if ($ok) {
+                    $this->enrolments->update($enrolment->id, ['receipt_sent_sms_at' => date('Y-m-d H:i:s')]);
+                }
+                $sent['sms'] = $ok;
             }
-            $sent['sms'] = $ok;
         }
 
         if (in_array('whatsapp', $channels, true)) {
@@ -1018,7 +1035,6 @@ class EnrolmentService
         }
 
         if (in_array('email', $channels, true) && ! empty($member['email'])) {
-            $programme = $this->programmes->find($enrolment->programme_id);
             $ok = $this->email->send(
                 $member['email'],
                 $member['name'],
