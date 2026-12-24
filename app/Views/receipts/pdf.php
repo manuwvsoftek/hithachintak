@@ -40,7 +40,7 @@
       <td style="width:34px"><div class="mark"><img src="<?= base_url('assets/images/logo-placeholder.jpeg') ?>" alt="" height="38"></div></td>
       <td style="padding-left:10px">
         <div class="trust-name"><?= esc($trustName) ?></div>
-        <div class="trust-sub"><?= esc($t['receiptTitle']) ?> &middot; Hithachintak Abhiyan</div>
+        <div class="trust-sub"><?= esc($t['receiptTitle']) ?> &middot; <?= esc($programme['name']) ?></div>
       </td>
       <td class="receipt-no"><?= esc($enrolment->receipt_no) ?></td>
     </tr>
@@ -50,11 +50,15 @@
 <div class="body" style="margin-top:-1px">
   <div class="confirmed"><?= esc($t['paymentConfirmed']) ?></div>
   <table class="rows">
+    <tr><td class="label"><?= esc($t['nameLabel']) ?></td><td class="value"><?= esc($member['name'] ?? '—') ?></td></tr>
     <?php if (! empty($member['pan'])): ?>
       <tr><td class="label"><?= esc($t['donorPan']) ?></td><td class="value"><?= esc($member['pan']) ?></td></tr>
     <?php endif; ?>
     <tr><td class="label"><?= esc($t['programme']) ?></td><td class="value"><?= esc($programme['name']) ?></td></tr>
     <tr><td class="label"><?= esc($t['prant']) ?></td><td class="value"><?= esc($prant['name']) ?></td></tr>
+    <?php if (! empty($member['address'])): ?>
+      <tr><td class="label"><?= esc($t['address'] ?? 'Address') ?></td><td class="value"><?= esc($member['address']) ?></td></tr>
+    <?php endif; ?>
     <tr><td class="label"><?= esc($t['trust']) ?></td><td class="value"><?= esc($trustName) ?></td></tr>
     <!-- <tr><td class="label"><?= esc($t['pan']) ?></td><td class="value"><?= esc($trustPan) ?></td></tr> -->
     <tr><td class="label"><?= esc($t['date']) ?></td><td class="value"><?= esc(date('d M Y', strtotime($enrolment->paid_at ?? $enrolment->created_at))) ?></td></tr>
@@ -62,6 +66,7 @@
     <tr><td class="label"><?= esc($t['collectedBy']) ?></td><td class="value"><?= esc($collectedBy) ?></td></tr>
     <tr><td class="label"><?= esc($t['language']) ?></td><td class="value"><?= esc($t['native']) ?></td></tr>
   </table>
+  <?php if (! empty($programme['supports_family_members'])): ?>
   <div class="family-title"><?= esc($t['familyMembers']) ?></div>
   <table class="family">
     <thead><tr><th class="num"><?= esc($t['serialNo']) ?></th><th><?= esc($t['nameLabel']) ?></th><th><?= esc($t['agePlaceholder']) ?></th><th><?= esc($t['professionLabel']) ?></th></tr></thead>
@@ -76,6 +81,7 @@
     <?php endforeach; ?>
     </tbody>
   </table>
+  <?php endif; ?>
   <div class="amount-strip">
     <table>
       <tr>
@@ -85,9 +91,9 @@
     </table>
   </div>
   <div class="pan-note"><?php //esc($t['panNote']) ?></div>
-  <div class="footer-note"><?= esc($t['thankYouNote']) ?><br><?= esc($t['noSignatureNote']) ?></div>
+  <div class="footer-note"><?= esc(($enrolment->language ?? 'en') === 'en' ? 'Thank you for your contribution towards ' . ($programme['name'] ?? 'the Trust') . '.' : $t['thankYouNote']) ?><br><?= esc($t['noSignatureNote']) ?></div>
 </div>
 
-<div class="footer">System-generated receipt &middot; Hithachintak Abhiyan &middot; Vishwa Hindu Parishad</div>
+<div class="footer">System-generated receipt &middot; <?= esc($programme['name']) ?> &middot; Vishwa Hindu Parishad</div>
 </body>
 </html>

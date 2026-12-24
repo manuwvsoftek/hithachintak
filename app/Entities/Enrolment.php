@@ -16,6 +16,8 @@ class Enrolment extends Entity
     public const STATUS_REMITTED           = 'remitted';
     public const STATUS_FAILED             = 'failed';
     public const STATUS_CANCELLED          = 'cancelled';
+    /** Cheque received and acknowledged, not yet confirmed cleared by the bank — no receipt yet, see EnrolmentService::markChequeCollected()/confirmChequeCleared(). */
+    public const STATUS_CHEQUE_PENDING_CLEARANCE = 'cheque_pending_clearance';
 
     /**
      * A receipt has actually been issued — see hasReceipt(). Deliberately
@@ -33,13 +35,16 @@ class Enrolment extends Entity
     /**
      * Money already taken from the member, whether a receipt has been
      * issued yet or not — RECEIPTED_STATUSES plus cash_collected (cash
-     * sitting with a Karyakarta, awaiting their own instant remittance).
-     * Use this for "money collected" figures (e.g. the Dashboard's Amount
-     * Collected tile); use RECEIPTED_STATUSES for anything that should
-     * only count enrolments with an actual receipt.
+     * sitting with a Karyakarta, awaiting their own instant remittance)
+     * and cheque_pending_clearance (a cheque physically in hand, awaiting
+     * bank clearance — see markChequeCollected()). Use this for "money
+     * collected" figures (e.g. the Dashboard's Amount Collected tile);
+     * use RECEIPTED_STATUSES for anything that should only count
+     * enrolments with an actual receipt.
      */
     public const COLLECTED_STATUSES = [
         self::STATUS_PAID, self::STATUS_CASH_COLLECTED, self::STATUS_CASH_PENDING_REMIT, self::STATUS_REMITTED,
+        self::STATUS_CHEQUE_PENDING_CLEARANCE,
     ];
 
     /** Started but not yet paid — neither receipted nor abandoned (failed/cancelled are neither). */

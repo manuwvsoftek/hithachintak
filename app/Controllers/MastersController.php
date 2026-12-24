@@ -145,13 +145,21 @@ class MastersController extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
-        $mode = $this->request->getPost('mode');
+        $mode         = $this->request->getPost('mode');
+        $minAge       = $this->request->getPost('min_age');
+        $panThreshold = $this->request->getPost('pan_threshold');
         $model->update($id, [
-            'name'         => $this->request->getPost('name'),
-            'mode'         => $mode,
-            'rate'         => $mode === 'min' ? (float) $this->request->getPost('rate') : null,
-            'is_recurring' => $this->request->getPost('is_recurring') ? 1 : 0,
-            'status'       => $this->request->getPost('status') ?: 'active',
+            'name'                     => $this->request->getPost('name'),
+            'mode'                     => $mode,
+            'rate'                     => $mode === 'min' ? (float) $this->request->getPost('rate') : null,
+            'is_recurring'             => $this->request->getPost('is_recurring') ? 1 : 0,
+            'status'                   => $this->request->getPost('status') ?: 'active',
+            'min_age'                  => ($minAge === null || $minAge === '') ? null : (int) $minAge,
+            'supports_family_members'  => $this->request->getPost('supports_family_members') ? 1 : 0,
+            'pan_threshold'            => ($panThreshold === null || $panThreshold === '') ? null : (float) $panThreshold,
+            'supports_cheque'          => $this->request->getPost('supports_cheque') ? 1 : 0,
+            'requires_age'             => $this->request->getPost('requires_age') ? 1 : 0,
+            'requires_gender'          => $this->request->getPost('requires_gender') ? 1 : 0,
         ]);
 
         return redirect()->to('/admin/masters?tab=programmes')->with('success', 'Programme updated.');
@@ -173,15 +181,23 @@ class MastersController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $mode = $this->request->getPost('mode');
+        $mode         = $this->request->getPost('mode');
+        $minAge       = $this->request->getPost('min_age');
+        $panThreshold = $this->request->getPost('pan_threshold');
         (new ProgrammeModel())->insert([
-            'code'         => strtolower($this->request->getPost('code')),
-            'name'         => $this->request->getPost('name'),
-            'mode'         => $mode,
-            'rate'         => $mode === 'min' ? (float) $this->request->getPost('rate') : null,
-            'is_recurring' => $this->request->getPost('is_recurring') ? 1 : 0,
-            'status'       => 'active',
-            'sort_order'   => (new ProgrammeModel())->countAll() + 1,
+            'code'                     => strtolower($this->request->getPost('code')),
+            'name'                     => $this->request->getPost('name'),
+            'mode'                     => $mode,
+            'rate'                     => $mode === 'min' ? (float) $this->request->getPost('rate') : null,
+            'is_recurring'             => $this->request->getPost('is_recurring') ? 1 : 0,
+            'status'                   => 'active',
+            'sort_order'               => (new ProgrammeModel())->countAll() + 1,
+            'min_age'                  => ($minAge === null || $minAge === '') ? null : (int) $minAge,
+            'supports_family_members'  => $this->request->getPost('supports_family_members') ? 1 : 0,
+            'pan_threshold'            => ($panThreshold === null || $panThreshold === '') ? null : (float) $panThreshold,
+            'supports_cheque'          => $this->request->getPost('supports_cheque') ? 1 : 0,
+            'requires_age'             => $this->request->getPost('requires_age') ? 1 : 0,
+            'requires_gender'          => $this->request->getPost('requires_gender') ? 1 : 0,
         ]);
 
         return redirect()->to('/admin/masters?tab=programmes')->with('success', 'Programme created.');

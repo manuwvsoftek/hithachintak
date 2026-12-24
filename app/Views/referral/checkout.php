@@ -20,7 +20,7 @@
       currency: "INR",
       order_id: "<?= esc($order['order_id'], 'js') ?>",
       name: "Vishwa Hindu Parishad",
-      description: "Hithachintak Abhiyan",
+      description: "<?= esc($checkoutDescription, 'js') ?>",
       prefill: {
         name: "<?= esc($order['customer_name'] ?? '', 'js') ?>",
         contact: "<?= esc($order['customer_phone'] ?? '', 'js') ?>",

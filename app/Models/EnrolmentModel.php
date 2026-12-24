@@ -22,6 +22,7 @@ class EnrolmentModel extends Model
         'cashfree_order_id', 'cashfree_payment_id', 'cashfree_order_status', 'razorpay_order_id', 'razorpay_payment_id', 'razorpay_order_status', 'autopay_subscription_id',
         'otp_code_hash', 'otp_expires_at', 'otp_attempts', 'otp_verified_at',
         'paid_at', 'receipt_sent_whatsapp_at', 'receipt_sent_email_at', 'receipt_sent_sms_at',
+        'cheque_number', 'cheque_bank_name', 'cheque_branch', 'cheque_date',
     ];
 
     /**
@@ -186,6 +187,27 @@ class EnrolmentModel extends Model
         return $this->select('enrolments.*')
             ->join('members', 'members.id = enrolments.member_id')
             ->where('members.phone', $phone)
+            ->where('enrolments.receipt_no IS NOT NULL')
+            ->orderBy('enrolments.paid_at', 'DESC')
+            ->orderBy('enrolments.id', 'DESC')
+            ->first();
+    }
+
+    /**
+     * Same as mostRecentReceiptedByPhone(), but scoped to one programme —
+     * used by the per-programme "Find My Receipt" lookup (e.g. drn/lookup)
+     * so a donor who has given to more than one programme always lands on
+     * THAT programme's own latest receipt, never a different programme's
+     * more recent one. Deliberately a separate method rather than an
+     * optional parameter on mostRecentReceiptedByPhone() — that one is
+     * still used as-is by the original, programme-agnostic h/lookup.
+     */
+    public function mostRecentReceiptedByPhoneForProgramme(string $phone, int $programmeId): ?Enrolment
+    {
+        return $this->select('enrolments.*')
+            ->join('members', 'members.id = enrolments.member_id')
+            ->where('members.phone', $phone)
+            ->where('enrolments.programme_id', $programmeId)
             ->where('enrolments.receipt_no IS NOT NULL')
             ->orderBy('enrolments.paid_at', 'DESC')
             ->orderBy('enrolments.id', 'DESC')

@@ -9,6 +9,7 @@ use App\Libraries\Enrolment\EnrolmentService;
 use App\Models\AuditLogModel;
 use App\Models\EnrolmentModel;
 use App\Models\ProgrammeModel;
+use App\Models\ProgrammeReferralTokenModel;
 use App\Models\UserModel;
 
 /**
@@ -276,17 +277,24 @@ class PublicReferralController extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
+        $programme = (new ProgrammeModel())->byCode('hc');
+
         $picker     = $this->buildLocationPicker($owner);
         $brokenLink = ($picker['type'] === 'none' && ! $picker['prant_id']) || ($picker['type'] !== 'none' && $picker['top'] === []);
 
         return view('referral/form', [
-            'title'          => 'Register as Hithachintak',
-            'token'          => $token,
-            'owner'          => $owner,
-            'programme'      => (new ProgrammeModel())->byCode('hc'),
-            'locationPicker' => $picker,
-            'brokenLink'     => $brokenLink,
-            'professions'    => \App\Controllers\EnrolmentController::PROFESSIONS,
+            'title'            => 'Register as Hithachintak',
+            'token'            => $token,
+            'owner'            => $owner,
+            'programme'        => $programme,
+            'locationPicker'   => $picker,
+            'brokenLink'       => $brokenLink,
+            // Registration is closed, not broken, once the programme
+            // itself is switched off in Masters → Programmes — same
+            // check store() repeats server-side, never trusting that
+            // this is the path a submission actually came through.
+            'programmeClosed' => ! $programme || ($programme['status'] ?? '') !== 'active',
+            'professions'      => \App\Controllers\EnrolmentController::PROFESSIONS,
         ]);
     }
 
@@ -296,6 +304,12 @@ class PublicReferralController extends BaseController
         $owner = $this->resolveOwner($token);
         if (! $owner) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        $programme = (new ProgrammeModel())->byCode('hc');
+        if (! $programme || ($programme['status'] ?? '') !== 'active') {
+            return redirect()->to(site_url('r/' . $token))
+                ->with('error', 'Hithachintak registration is currently closed. Please check back later.');
         }
 
         $picker = $this->buildLocationPicker($owner);
@@ -511,6 +525,10 @@ class PublicReferralController extends BaseController
             'gatewayReady'      => $availableGateways !== [],
             'availableGateways' => $availableGateways,
             'autoPay'           => (bool) $this->request->getGet('auto') && count($availableGateways) === 1,
+            // 'r/' here, always — this is the legacy, permanently-
+            // Hithachintak route; showProgrammePayment() passes 'rp' for
+            // the generic per-programme one (see storeProgramme()).
+            'linkPrefix'        => 'r',
         ]);
     }
 
@@ -557,13 +575,14 @@ class PublicReferralController extends BaseController
         }
 
         return view('referral/checkout', [
-            'title'        => 'Redirecting you to payment',
-            'token'        => $token,
-            'enrolment'    => $enrolment,
-            'order'        => $order,
-            'returnUrl'    => site_url("r/{$token}/payment/{$id}/pay/return"),
-            'cashfreeEnv'  => ENVIRONMENT === 'production' ? 'production' : 'sandbox',
-            'inAppBrowser' => detect_inapp_browser($this->request->getUserAgent()->getAgentString()),
+            'title'               => 'Redirecting you to payment',
+            'token'               => $token,
+            'enrolment'           => $enrolment,
+            'order'               => $order,
+            'returnUrl'           => site_url("r/{$token}/payment/{$id}/pay/return"),
+            'cashfreeEnv'         => ENVIRONMENT === 'production' ? 'production' : 'sandbox',
+            'inAppBrowser'        => detect_inapp_browser($this->request->getUserAgent()->getAgentString()),
+            'checkoutDescription' => 'Hithachintak Abhiyan',
         ]);
     }
 
@@ -598,5 +617,385 @@ class PublicReferralController extends BaseController
         }
 
         return redirect()->to(site_url('r/' . $token . '/payment/' . $id));
+    }
+
+    // ====================================================================
+    // Generic, per-programme self-registration (/rp/<token>) — everything
+    // below mirrors showForm()/store()/showPayment()/payUpi()/payReturn()
+    // above, but for ANY one-time-payment programme (not just Hithachintak)
+    // and driven by that programme's own configurable rules (min_age,
+    // supports_family_members, pan_threshold — see Masters → Programmes)
+    // instead of hardcoded 'hc' assumptions. Deliberately NOT merged into
+    // the methods above: those are live, revenue-critical, and already
+    // proven under real campaign traffic — this is new, additive, and
+    // changes none of their behavior. Autopay/recurring programmes are
+    // out of scope here (a materially different, subscription-based
+    // payment flow); this only ever serves a non-recurring programme.
+    // ====================================================================
+
+    /** Resolves a per-programme referral token to its owning user AND target programme — null if unknown, or if either side no longer exists. */
+    private function resolveProgrammeOwner(string $token): ?array
+    {
+        $row = (new ProgrammeReferralTokenModel())->findByToken($token);
+        if (! $row) {
+            return null;
+        }
+
+        $owner     = (new UserModel())->find($row['user_id']);
+        $programme = (new ProgrammeModel())->find($row['programme_id']);
+        if (! $owner || ! $programme) {
+            return null;
+        }
+
+        return ['owner' => $owner, 'programme' => $programme];
+    }
+
+    public function showProgrammeForm($token)
+    {
+        $token = (string) $token;
+        $ctx   = $this->resolveProgrammeOwner($token);
+        if (! $ctx) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $owner     = $ctx['owner'];
+        $programme = $ctx['programme'];
+
+        $picker     = $this->buildLocationPicker($owner);
+        $brokenLink = ($picker['type'] === 'none' && ! $picker['prant_id']) || ($picker['type'] !== 'none' && $picker['top'] === []);
+
+        return view('referral/programme_form', [
+            'title'           => 'Register for ' . $programme['name'],
+            'token'           => $token,
+            'owner'           => $owner,
+            'programme'       => $programme,
+            'locationPicker'  => $picker,
+            'brokenLink'      => $brokenLink,
+            'programmeClosed' => ($programme['status'] ?? '') !== 'active',
+            'professions'     => \App\Controllers\EnrolmentController::PROFESSIONS,
+        ]);
+    }
+
+    public function storeProgramme($token)
+    {
+        $token = (string) $token;
+        $ctx   = $this->resolveProgrammeOwner($token);
+        if (! $ctx) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $owner     = $ctx['owner'];
+        $programme = $ctx['programme'];
+
+        if (($programme['status'] ?? '') !== 'active') {
+            return redirect()->to(site_url('rp/' . $token))
+                ->with('error', $programme['name'] . ' registration is currently closed. Please check back later.');
+        }
+
+        $picker = $this->buildLocationPicker($owner);
+        $post   = $this->request->getPost();
+
+        // Identical location resolution to store() above — see its own
+        // comments — just redirecting back to 'rp/' instead of 'r/'.
+        if ($picker['type'] === 'none') {
+            $prantId    = $picker['prant_id'];
+            $jilaId     = $picker['jila_id'];
+            $prakhandId = $picker['prakhand_id'];
+        } else {
+            $prantId    = (int) ($post['prant_id'] ?? 0) ?: null;
+            $jilaId     = (int) ($post['jila_id'] ?? 0) ?: null;
+            $prakhandId = (int) ($post['prakhand_id'] ?? 0) ?: null;
+
+            if ($picker['type'] === 'cascade') {
+                if (! $prantId || ! (new \App\Models\PrantModel())->find($prantId)) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a valid Prant.');
+                }
+            } elseif ($picker['type'] === 'prant') {
+                $validIds = array_column($picker['top'], 'id');
+                if (! $prantId || ! in_array($prantId, $validIds, true)) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a valid Prant.');
+                }
+            } elseif ($picker['type'] === 'jila') {
+                $match = null;
+                foreach ($picker['top'] as $opt) {
+                    if ((int) $opt['id'] === $jilaId) {
+                        $match = $opt;
+                        break;
+                    }
+                }
+                if (! $match) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a valid Jila.');
+                }
+                $prantId = $match['prant_id'];
+            } elseif ($picker['type'] === 'prakhand') {
+                $match = null;
+                foreach ($picker['top'] as $opt) {
+                    if ((int) $opt['id'] === $prakhandId) {
+                        $match = $opt;
+                        break;
+                    }
+                }
+                if (! $match) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a valid Prakhand.');
+                }
+                $jilaId  = $match['jila_id'];
+                $prantId = $match['prant_id'];
+            }
+
+            if (in_array($picker['type'], ['cascade', 'prant'], true)) {
+                if (! $jilaId) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a Jila.');
+                }
+                $jila = (new \App\Models\JilaModel())->find($jilaId);
+                if (! $jila || (int) $jila['prant_id'] !== $prantId) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a valid Jila for the chosen Prant.');
+                }
+            }
+            if (in_array($picker['type'], ['cascade', 'prant', 'jila'], true)) {
+                if (! $prakhandId) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a Prakhand.');
+                }
+                $prakhand = (new \App\Models\PrakhandModel())->find($prakhandId);
+                if (! $prakhand || (int) $prakhand['jila_id'] !== $jilaId) {
+                    return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', 'Select a valid Prakhand for the chosen Jila.');
+                }
+            }
+        }
+
+        if (! $prantId) {
+            return redirect()->to(site_url('rp/' . $token))
+                ->with('error', "This registration link isn't set up correctly — please contact whoever shared it with you.");
+        }
+
+        $rules = [
+            'member_first_name' => 'required|min_length[2]|max_length[100]',
+            'member_phone'      => 'required|regex_match[/^[6-9][0-9]{9}$/]',
+            'age_or_dob'        => 'required|max_length[30]',
+            'address'           => 'required|max_length[255]',
+            'email'             => 'permit_empty|valid_email',
+            'amount'            => 'required|numeric|greater_than[0]',
+            'gender'            => 'required',
+        ];
+
+        if (! empty($post['member_pan'])) {
+            $post['member_pan'] = strtoupper(trim($post['member_pan']));
+        }
+
+        // Same pan_threshold rule as EnrolmentController::prepareEnrolmentData()
+        // — null means never required by amount; a numeric value means
+        // required once the (effective, floor-applied) amount exceeds it.
+        if ($programme['pan_threshold'] !== null) {
+            $effectiveAmount = (float) ($post['amount'] ?? 0);
+            if (($programme['mode'] ?? null) === 'min') {
+                $effectiveAmount = max($effectiveAmount, (float) $programme['rate']);
+            }
+            if ($effectiveAmount > (float) $programme['pan_threshold']) {
+                $rules['member_pan'] = 'required|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
+            }
+        }
+
+        if (! $this->validateData($post, $rules)) {
+            return redirect()->to(site_url('rp/' . $token))->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        // Minimum age is configurable per programme (Masters → Programmes
+        // → Edit, min_age) — null/0 means no floor at all, same convention
+        // as EnrolmentController::prepareEnrolmentData().
+        $programmeMinAge = (int) ($programme['min_age'] ?? 0);
+        if ($programmeMinAge > 0) {
+            $age = \App\Libraries\Enrolment\AgeParser::yearsFromInput($post['age_or_dob']);
+            if ($age === null || $age < $programmeMinAge) {
+                return redirect()->to(site_url('rp/' . $token))->withInput()
+                    ->with('error', 'Must be at least ' . $programmeMinAge . ' years old — enter a valid age or date of birth.');
+            }
+        }
+
+        $phoneDigits = preg_replace('/\D/', '', (string) $post['member_phone']);
+        // No duplicate-phone restriction here, unlike Hithachintak — a
+        // repeat contribution to a donation programme is expected, not an
+        // error.
+
+        $familyMembers = [];
+        if (! empty($programme['supports_family_members'])) {
+            $familyFirstNames  = $post['family_first_name'] ?? [];
+            $familyAges        = $post['family_age'] ?? [];
+            $familyProfessions = $post['family_profession'] ?? [];
+            $familyContacts    = $post['family_contact'] ?? [];
+            $familyGenders     = $post['family_gender'] ?? [];
+            foreach ($familyFirstNames as $i => $firstName) {
+                if (trim((string) $firstName) === '') {
+                    continue;
+                }
+                if ($programmeMinAge > 0) {
+                    $fmAge = \App\Libraries\Enrolment\AgeParser::yearsFromInput($familyAges[$i] ?? null);
+                    if ($fmAge === null || $fmAge < $programmeMinAge) {
+                        return redirect()->to(site_url('rp/' . $token))->withInput()
+                            ->with('error', 'Family member ' . ($i + 1) . ': must be at least ' . $programmeMinAge . ' years old — enter a valid age or date of birth.');
+                    }
+                }
+                $familyMembers[] = [
+                    'first_name'     => trim((string) $firstName),
+                    'last_name'      => '',
+                    'age_or_dob'     => $familyAges[$i] ?? null,
+                    'profession'     => $familyProfessions[$i] ?? null,
+                    'contact_number' => $familyContacts[$i] ?? null,
+                    'gender'         => $familyGenders[$i] ?? null,
+                ];
+            }
+        }
+
+        $data = [
+            'programme_code'    => $programme['code'],
+            'prant_id'          => $prantId,
+            'jila_id'           => $jilaId,
+            'prakhand_id'       => $prakhandId,
+            'language'          => 'en',
+            'payment_mode'      => 'online',
+            'member_first_name' => trim((string) $post['member_first_name']),
+            'member_last_name'  => '',
+            'member_phone'      => $phoneDigits,
+            'age_or_dob'        => $post['age_or_dob'],
+            'gender'            => $post['gender'],
+            'profession'        => $post['profession'] ?? null,
+            'address'           => $post['address'],
+            'pincode'           => $post['pincode'] ?? null,
+            'email'             => $post['email'] ?? null,
+            'pan'               => $post['member_pan'] ?? null,
+            'amount'            => $post['amount'],
+            'family_members'    => $familyMembers,
+        ];
+
+        try {
+            $enrolment = $this->service()->start($data, $owner);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->to(site_url('rp/' . $token))->withInput()->with('error', $e->getMessage());
+        }
+
+        // Same session-tie pattern as store() above — see its comment.
+        session()->set('public_enrol_' . $enrolment->id, $token);
+
+        (new AuditLogModel())->record($owner->id, 'programme_self_registered', 'enrolment', $enrolment->id, [
+            'via_programme_referral_token' => $token, 'programme_code' => $programme['code'],
+        ]);
+
+        return redirect()->to(site_url('rp/' . $token . '/payment/' . $enrolment->id) . '?auto=1');
+    }
+
+    /** Mirrors authorizePublicEnrolment() above, for the generic per-programme token. */
+    private function authorizeProgrammeEnrolment(string $token, int $id): ?object
+    {
+        $ctx = $this->resolveProgrammeOwner($token);
+        if (! $ctx || session()->get('public_enrol_' . $id) !== $token) {
+            return null;
+        }
+        $owner = $ctx['owner'];
+
+        $enrolment = (new EnrolmentModel())->find($id);
+        if (! $enrolment || (int) $enrolment->collected_by_user_id !== $owner->id) {
+            return null;
+        }
+
+        return (object) ['owner' => $owner, 'programme' => $ctx['programme'], 'enrolment' => $enrolment];
+    }
+
+    public function showProgrammePayment($token, $id)
+    {
+        $token = (string) $token;
+        $id    = (int) $id;
+
+        $ctx = $this->authorizeProgrammeEnrolment($token, $id);
+        if (! $ctx) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $enrolment = $ctx->enrolment;
+
+        if ($enrolment->hasReceipt()) {
+            return redirect()->to(base_url('h/rid=' . $enrolment->public_token));
+        }
+
+        $availableGateways = $this->service()->availableGatewaysForPrant($enrolment->prant_id);
+
+        return view('referral/payment', [
+            'title'             => 'Complete your payment',
+            'token'             => $token,
+            'enrolment'         => $enrolment,
+            'gatewayReady'      => $availableGateways !== [],
+            'availableGateways' => $availableGateways,
+            'autoPay'           => (bool) $this->request->getGet('auto') && count($availableGateways) === 1,
+            'linkPrefix'        => 'rp',
+        ]);
+    }
+
+    public function payProgrammeUpi($token, $id)
+    {
+        $token = (string) $token;
+        $id    = (int) $id;
+
+        $ctx = $this->authorizeProgrammeEnrolment($token, $id);
+        if (! $ctx) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $enrolment = $ctx->enrolment;
+        $programme = $ctx->programme;
+
+        $gateway = $this->resolveGatewayChoice($enrolment->prant_id, $this->request->getPost('gateway'));
+        if (! $gateway) {
+            return redirect()->to(site_url('rp/' . $token . '/payment/' . $id))
+                ->with('error', "Online payment isn't available right now — please try again shortly.");
+        }
+
+        $order = $this->service()->createOnlineOrder(
+            $enrolment,
+            $gateway,
+            site_url("rp/{$token}/payment/{$id}/pay/return"),
+            base_url("webhooks/{$gateway}/{$enrolment->prant_id}")
+        );
+        if (! $order) {
+            return redirect()->to(site_url('rp/' . $token . '/payment/' . $id))
+                ->with('error', "Online payment isn't available right now — please try again shortly.");
+        }
+
+        return view('referral/checkout', [
+            'title'               => 'Redirecting you to payment',
+            'token'               => $token,
+            'enrolment'           => $enrolment,
+            'order'               => $order,
+            'returnUrl'           => site_url("rp/{$token}/payment/{$id}/pay/return"),
+            'cashfreeEnv'         => ENVIRONMENT === 'production' ? 'production' : 'sandbox',
+            'inAppBrowser'        => detect_inapp_browser($this->request->getUserAgent()->getAgentString()),
+            'checkoutDescription' => $programme['name'],
+        ]);
+    }
+
+    public function payProgrammeReturn($token, $id)
+    {
+        $token = (string) $token;
+        $id    = (int) $id;
+
+        $ctx = $this->resolveProgrammeOwner($token);
+        if (! $ctx) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $owner = $ctx['owner'];
+
+        $enrolment = (new EnrolmentModel())->find($id);
+        if (! $enrolment || (int) $enrolment->collected_by_user_id !== $owner->id) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        if (! $enrolment->isPaid() && $enrolment->payment_gateway === 'razorpay' && $enrolment->razorpay_order_id) {
+            $order = (new \App\Libraries\Razorpay\RazorpayClient())->fetchOrder($enrolment->prant_id, $enrolment->razorpay_order_id);
+            if ($order && ($order['status'] ?? '') === 'paid') {
+                $payments  = (new \App\Libraries\Razorpay\RazorpayClient())->fetchOrderPayments($enrolment->prant_id, $enrolment->razorpay_order_id);
+                $paymentId = $payments['items'][0]['id'] ?? $order['id'];
+                $this->service()->markRazorpayPaid($enrolment->razorpay_order_id, (string) $paymentId);
+            }
+        } elseif (! $enrolment->isPaid() && $enrolment->cashfree_order_id) {
+            $order = (new \App\Libraries\Cashfree\CashfreeClient())->fetchOrder($enrolment->prant_id, $enrolment->cashfree_order_id);
+            if ($order && ($order['order_status'] ?? '') === 'PAID') {
+                $paymentId = $order['payments'][0]['cf_payment_id'] ?? ($order['cf_order_id'] ?? 'UNKNOWN');
+                $this->service()->markCashfreePaid($enrolment->cashfree_order_id, (string) $paymentId);
+            }
+        }
+
+        return redirect()->to(site_url('rp/' . $token . '/payment/' . $id));
     }
 }

@@ -15,17 +15,54 @@ class AccountController extends BaseController
     ];
      public function showProfile()
     {
+        $user = $this->currentUser();
+
+        // Every OTHER active, non-recurring programme (Hithachintak has
+        // its own dedicated panel below; a recurring/Autopay-style
+        // programme isn't offered here at all -- its public self-service
+        // flow is a separate, not-yet-built subscription mandate, not
+        // this one-time-payment mechanism). One row per programme, with
+        // whichever link this user already has for it, if any -- see
+        // ProgrammeReferralTokenModel.
+        $otherProgrammes = (new \App\Models\ProgrammeModel())
+            ->where('status', 'active')->where('is_recurring', 0)->where('code !=', 'hc')
+            ->orderBy('sort_order', 'ASC')->findAll();
+
+        $tokenModel     = new \App\Models\ProgrammeReferralTokenModel();
+        $programmeLinks = [];
+        foreach ($otherProgrammes as $p) {
+            $row              = $tokenModel->where('user_id', $user->id)->where('programme_id', $p['id'])->first();
+            $programmeLinks[] = ['programme' => $p, 'token' => $row['token'] ?? null];
+        }
+
         return view('account/profile', [
-            'title' => 'My Account',
-            'user'  => $this->currentUser(),
-            'ayams' => self::AYAMS,
+            'title'          => 'My Account',
+            'user'           => $user,
+            'ayams'          => self::AYAMS,
+            'programmeLinks' => $programmeLinks,
         ]);
     }
 
-      public function generateReferralLink()
+    /** Generates (idempotently) this account's own personal Hithachintak self-registration link -- see PublicReferralController. */
+    public function generateReferralLink()
     {
         $user = $this->currentUser();
         (new \App\Models\UserModel())->ensureReferralToken($user);
+
+        return redirect()->to('/account/profile')->with('success', 'Your registration link is ready below.');
+    }
+
+    /** Generates (idempotently) this account's own personal self-registration link for a specific non-Hithachintak programme -- see PublicReferralController's "Generic, per-programme" section. */
+    public function generateProgrammeReferralLink($programmeId)
+    {
+        $programmeId = (int) $programmeId;
+        $programme   = (new \App\Models\ProgrammeModel())->find($programmeId);
+        if (! $programme || $programme['code'] === 'hc' || ! empty($programme['is_recurring'])) {
+            return redirect()->to('/account/profile')->with('error', 'That programme is not available for a public registration link.');
+        }
+
+        $user = $this->currentUser();
+        (new \App\Models\ProgrammeReferralTokenModel())->ensureToken($user->id, $programmeId);
 
         return redirect()->to('/account/profile')->with('success', 'Your registration link is ready below.');
     }

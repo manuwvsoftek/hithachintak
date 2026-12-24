@@ -13,6 +13,11 @@
   $segment = trim(uri_string(), '/');
   $parts   = explode('/', $segment);
   $active  = $parts[1] ?? 'dashboard';
+  // The first segment alone ($active) is 'reports' for the main Reports
+  // page AND for each of its three Super Admin/Dev Admin-only links below
+  // -- without this, all four light up together as one highlighted block,
+  // reading as a submenu rather than four independent main-menu items.
+  $activeSub = $parts[2] ?? '';
   $navLink = static function (string $path, string $label, string $module, string $minLevel = 'View') use ($active) {
       if (! (new \App\Models\RolePermissionModel())->atLeast(session('user_role'), $module, $minLevel)) {
           return '';
@@ -70,7 +75,11 @@
         <?= $navLink('users', 'Users & Hierarchy', 'Users & Hierarchy') ?>
         <?= $navLink('enrolments', 'Enrolments', 'Enrolments', 'Own') ?>
         <?= $navLink('reports', 'Reports', 'Reports') ?>
-        <div class="side-divider"></div>
+         <?php if (in_array(session('user_role'), [\App\Entities\User::ROLE_SUPER_ADMIN, \App\Entities\User::ROLE_DEV_ADMIN], true)): ?>
+          <a class="<?= $activeSub === 'management-dashboard' ? 'side-link active' : 'side-link' ?>" href="<?= site_url('admin/reports/management-dashboard') ?>">Analytics</a>
+          <a class="<?= $activeSub === 'hithachintak-summary' ? 'side-link active' : 'side-link' ?>" href="<?= site_url('admin/reports/hithachintak-summary') ?>">Hithachintak Summary</a>
+          <a class="<?= $activeSub === 'user-counts' ? 'side-link active' : 'side-link' ?>" href="<?= site_url('admin/reports/user-counts') ?>">User-wise Enrolment Counts</a>
+        <?php endif; ?>
         <?= $navLink('settings', 'Settings & Integrations', 'Settings & Integrations', 'Full') ?>
       </nav>
       <main class="admin-main">

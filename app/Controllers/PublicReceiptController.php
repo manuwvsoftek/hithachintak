@@ -100,6 +100,66 @@ class PublicReceiptController extends BaseController
         return redirect()->to('/h/rid=' . $enrolment->public_token);
     }
 
+    /**
+     * Same idea as showLookup()/findByPhone(), but scoped to one programme
+     * (e.g. GET/POST drn/lookup) — a donor who has given to more than one
+     * programme should land on THAT programme's own latest receipt, not
+     * whichever programme they most recently paid into overall. $code is
+     * the programme's own `code` column (drn, amd, …) — deliberately not
+     * reusing the "h" segment, which predates this and stays Hithachintak's
+     * own fixed entry point exactly as before.
+     */
+    public function showProgrammeLookup(string $code)
+    {
+        $programme = (new ProgrammeModel())->byCode($code);
+        if (! $programme) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        return view('receipts/lookup', [
+            'title'         => 'Find My Receipt',
+            'actionUrl'     => $code . '/lookup',
+            'programmeName' => $programme['name'],
+        ]);
+    }
+
+    public function findByPhoneForProgramme(string $code)
+    {
+        $programme = (new ProgrammeModel())->byCode($code);
+        if (! $programme) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        $ip      = $this->cacheSafeIp();
+        $lockKey = 'public_receipt_phone_lock_' . $code . '_' . $ip;
+        $missKey = 'public_receipt_phone_miss_' . $code . '_' . $ip;
+        $cache   = service('cache');
+
+        if ($cache->get($lockKey)) {
+            return redirect()->to('/' . $code . '/lookup')->with('error', 'Too many attempts. Please try again in a while.');
+        }
+
+        $phone = preg_replace('/\D/', '', (string) $this->request->getPost('phone'));
+
+        if (! $phone || ! preg_match('/^[6-9][0-9]{9}$/', $phone)) {
+            return redirect()->to('/' . $code . '/lookup')->with('error', 'Enter a valid 10-digit mobile number.')->withInput();
+        }
+
+        $enrolment = (new EnrolmentModel())->mostRecentReceiptedByPhoneForProgramme($phone, (int) $programme['id']);
+
+        if (! $enrolment) {
+            $misses = (int) $cache->get($missKey) + 1;
+            $cache->save($missKey, $misses, self::MISS_WINDOW);
+            if ($misses >= self::MAX_MISSES) {
+                $cache->save($lockKey, true, self::LOCKOUT_SECONDS);
+            }
+
+            return redirect()->to('/' . $code . '/lookup')->with('error', 'No receipt found for this mobile number.')->withInput();
+        }
+
+        return redirect()->to('/h/rid=' . $enrolment->public_token);
+    }
+
     // public function showLookup()
     // {
     //     return view('receipts/lookup', ['title' => 'Find My Receipt']);
@@ -191,7 +251,7 @@ class PublicReceiptController extends BaseController
 
         return $enrolment;
     }
-    
+
     // private function lookup(string $token): Enrolment
     // {
     //     $ip       = $this->request->getIPAddress();

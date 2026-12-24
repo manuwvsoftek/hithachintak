@@ -28,6 +28,7 @@ $routes->group('account', ['filter' => 'authGuard'], static function ($routes) {
     $routes->post('profile', 'AccountController::updateProfile');
     $routes->post('change-password', 'AccountController::changePassword');
     $routes->post('generate-referral-link', 'AccountController::generateReferralLink');
+    $routes->post('generate-programme-referral-link/(:num)', 'AccountController::generateProgrammeReferralLink/$1');
 });
 
 
@@ -42,6 +43,8 @@ $routes->get('h/rid=(:segment)/pdf', 'PublicReceiptController::pdf/$1');
 // --- Public phone-gated receipt lookup, an alternative to the token link above (no auth — rate-limited) ---
 $routes->get('h/lookup', 'PublicReceiptController::showLookup');
 $routes->post('h/lookup', 'PublicReceiptController::findByPhone');
+$routes->get('(:segment)/lookup', 'PublicReceiptController::showProgrammeLookup/$1');
+$routes->post('(:segment)/lookup', 'PublicReceiptController::findByPhoneForProgramme/$1');
 
 // --- Public Hithachintak self-registration via a Karyakarta/Admin's own personal referral link (no auth — token is a random, non-enumerable value, same pattern as the public receipt link above) ---
 $routes->get('r/(:segment)', 'PublicReferralController::showForm/$1');
@@ -49,6 +52,13 @@ $routes->post('r/(:segment)', 'PublicReferralController::store/$1');
 $routes->get('r/(:segment)/payment/(:num)', 'PublicReferralController::showPayment/$1/$2');
 $routes->post('r/(:segment)/payment/(:num)/pay/upi', 'PublicReferralController::payUpi/$1/$2');
 $routes->get('r/(:segment)/payment/(:num)/pay/return', 'PublicReferralController::payReturn/$1/$2');
+
+// --- Same self-registration mechanism, generalized to any one-time-payment programme (not just Hithachintak) via a separate per-(user, programme) token — see PublicReferralController's "Generic, per-programme" section and ProgrammeReferralTokenModel. Existing r/<token> links above are untouched and stay Hithachintak-only forever. ---
+$routes->get('rp/(:segment)', 'PublicReferralController::showProgrammeForm/$1');
+$routes->post('rp/(:segment)', 'PublicReferralController::storeProgramme/$1');
+$routes->get('rp/(:segment)/payment/(:num)', 'PublicReferralController::showProgrammePayment/$1/$2');
+$routes->post('rp/(:segment)/payment/(:num)/pay/upi', 'PublicReferralController::payProgrammeUpi/$1/$2');
+$routes->get('rp/(:segment)/payment/(:num)/pay/return', 'PublicReferralController::payProgrammeReturn/$1/$2');
 
 // --- Public info pages, linked from the login screen (no auth) ---
 $routes->get('about', 'PagesController::about');
@@ -119,6 +129,8 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
         $routes->post('draft/(:segment)/delete', 'EnrolmentController::deleteDraft/$1');
         $routes->get('draft/(:segment)/confirm-cash', 'EnrolmentController::showConfirmCashDraft/$1');
         $routes->post('draft/(:segment)/confirm-cash', 'EnrolmentController::confirmCashDraft/$1');
+        $routes->get('draft/(:segment)/confirm-cheque', 'EnrolmentController::showConfirmChequeDraft/$1');
+        $routes->post('draft/(:segment)/confirm-cheque', 'EnrolmentController::confirmChequeDraft/$1');
         $routes->get('(:num)/confirm-cash', 'EnrolmentController::showConfirmCash/$1');
         $routes->post('(:num)/confirm-cash', 'EnrolmentController::confirmCash/$1');
         // $routes->get('(:num)/otp', 'EnrolmentController::showOtp/$1');
@@ -132,6 +144,9 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
         $routes->get('(:num)/pay/autopay/return', 'EnrolmentController::autopayReturn/$1');
         $routes->get('(:num)/remit', 'EnrolmentController::payRemit/$1');
         $routes->get('(:num)/remit/return', 'EnrolmentController::remitReturn/$1');
+        $routes->get('(:num)/cheque-acknowledgement', 'EnrolmentController::showChequeAcknowledgement/$1');
+        $routes->post('(:num)/reconcile-cheque', 'EnrolmentController::reconcileCheque/$1');
+        $routes->post('(:num)/bounce-cheque', 'EnrolmentController::bounceCheque/$1');
         $routes->get('(:num)/receipt', 'EnrolmentController::receipt/$1');
         $routes->get('(:num)/receipt.pdf', 'EnrolmentController::receiptPdf/$1');
         $routes->post('(:num)/receipt/send/(:alpha)', 'EnrolmentController::sendReceipt/$1/$2');
@@ -147,7 +162,7 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
     $routes->get('enrolments/(:num)/manual-reconcile', 'EnrolmentController::showManualReconcile/$1');
     $routes->post('enrolments/(:num)/manual-reconcile', 'EnrolmentController::manualReconcile/$1');
 
-    $routes->group('reports', ['filter' => 'permission:Reports,View'], static function ($routes) {
+   $routes->group('reports', ['filter' => 'permission:Reports,View'], static function ($routes) {
         $routes->get('/', 'ReportController::index');
         $routes->get('export.csv', 'ReportController::exportCsv');
         $routes->get('export.xlsx', 'ReportController::exportExcel');
@@ -155,6 +170,10 @@ $routes->group('admin', ['filter' => 'authGuard'], static function ($routes) {
         $routes->get('management-dashboard', 'ReportController::managementDashboard');
         $routes->get('shared-gateway-accounts', 'ReportController::sharedGatewayAccounts');
         $routes->get('hithachintak-summary', 'ReportController::hithachintakSummary');
+        $routes->get('user-counts', 'ReportController::userWiseCounts');
+        $routes->get('user-counts/export.csv', 'ReportController::exportUserCountsCsv');
+        $routes->get('user-counts/export.xlsx', 'ReportController::exportUserCountsExcel');
+        $routes->get('user-counts/export.pdf', 'ReportController::exportUserCountsPdf');
         $routes->post('templates', 'ReportController::saveTemplate');
         $routes->post('templates/(:num)/delete', 'ReportController::deleteTemplate/$1');
     });

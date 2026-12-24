@@ -77,6 +77,45 @@
   <?php endif; ?>
 </div>
 
+<?php if (! empty($programmeLinks)): ?>
+<div class="panel" style="max-width:520px">
+  <div class="panel-title" style="margin-bottom:4px">Other Registration Links</div>
+  <p class="panel-note" style="margin-bottom:12px">Share one of these with anyone who wants to contribute to that programme -- same as your Hithachintak link above, it counts toward your own registrations automatically.</p>
+  <?php foreach ($programmeLinks as $pl): ?>
+    <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border-soft)">
+      <div class="f-label" style="margin-bottom:6px"><?= esc($pl['programme']['name']) ?></div>
+      <?php if ($pl['token']): ?>
+        <div class="field">
+          <input class="f-input programme-link-input" value="<?= esc(base_url('rp/' . $pl['token'])) ?>" readonly onclick="this.select()">
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm copy-programme-link-btn">Copy link</button>
+      <?php else: ?>
+        <form action="<?= site_url('account/generate-programme-referral-link/' . $pl['programme']['id']) ?>" method="post">
+          <?= csrf_field() ?>
+          <button type="submit" class="btn btn-primary btn-sm">Generate link for <?= esc($pl['programme']['name']) ?></button>
+        </form>
+      <?php endif; ?>
+    </div>
+  <?php endforeach; ?>
+  <script <?= csp_script_nonce() ?>>
+  (function(){
+    document.querySelectorAll('.copy-programme-link-btn').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var input = btn.parentElement.querySelector('.programme-link-input');
+        input.select();
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(input.value).then(function(){
+            btn.textContent = 'Copied!';
+            setTimeout(function(){ btn.textContent = 'Copy link'; }, 1500);
+          });
+        }
+      });
+    });
+  })();
+  </script>
+</div>
+<?php endif; ?>
+
 <div class="panel" style="max-width:520px">
   <div class="panel-title" style="margin-bottom:12px">Change Password</div>
   <form action="<?= site_url('account/change-password') ?>" method="post">

@@ -835,6 +835,230 @@ class ReportController extends BaseController
         ]);
     }
 
+    /**
+     * Every user who has ever collected a receipted enrolment, ranked
+     * highest to lowest by their total headcount (heads + family
+     * members, same convention as every other report in this app) —
+     * "who's actually bringing in the numbers", across any combination
+     * of Prant/Jila/Prakhand rather than one at a time. Super Admin/
+     * Dev Admin only for now. Filtered by the enrolment's own location
+     * (enrolments.prant_id/jila_id/prakhand_id), same as every other
+     * location filter in this controller — not the collecting user's own
+     * assigned location, so an Admin who enrols outside their usual area
+     * still counts toward that area here.
+     */
+    public function userWiseCounts()
+    {
+        $actor = $this->currentUser();
+        if (! $actor->hasGlobalAccess()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        $get = $this->request->getGet();
+
+        return view('reports/user_counts', [
+            'title'       => 'User-wise Enrolment Counts',
+            'rows'        => $this->userWiseCountsRows(),
+            'from'        => (string) ($get['from'] ?? ''),
+            'to'          => (string) ($get['to'] ?? ''),
+            'prants'      => (new PrantModel())->orderBy('name', 'ASC')->findAll(),
+            'jilas'       => (new JilaModel())->orderBy('name', 'ASC')->findAll(),
+            'prakhands'   => (new PrakhandModel())->orderBy('name', 'ASC')->findAll(),
+            'selectedPrantIds'    => $this->selectedIdsFromGet('prant_id'),
+            'selectedJilaIds'     => $this->selectedIdsFromGet('jila_id'),
+            'selectedPrakhandIds' => $this->selectedIdsFromGet('prakhand_id'),
+        ]);
+    }
+
+    /** @return list<int> */
+    private function selectedIdsFromGet(string $key): array
+    {
+        return array_values(array_filter(array_map('intval', (array) ($this->request->getGet($key) ?? []))));
+    }
+
+    /**
+     * Shared by userWiseCounts()/exportUserCountsCsv()/exportUserCountsExcel()/
+     * exportUserCountsPdf() -- every one of these always agrees on the
+     * same filtered, sorted rows, same principle as applyFilters()/
+     * streamReportRows() above for the main report.
+     *
+     * @return list<array{user_id:int,name:string,phone:string,role:string,prant:string,jila:string,prakhand:string,count:int}>
+     */
+    private function userWiseCountsRows(): array
+    {
+        $get = $this->request->getGet();
+
+        $query = (new EnrolmentModel())->whereIn('status', Enrolment::RECEIPTED_STATUSES);
+        if (! empty($get['from'])) {
+            $query->where('created_at >=', $get['from'] . ' 00:00:00');
+        }
+        if (! empty($get['to'])) {
+            $query->where('created_at <=', $get['to'] . ' 23:59:59');
+        }
+        if ($prantIds = $this->selectedIdsFromGet('prant_id')) {
+            $query->whereIn('prant_id', $prantIds);
+        }
+        if ($jilaIds = $this->selectedIdsFromGet('jila_id')) {
+            $query->whereIn('jila_id', $jilaIds);
+        }
+        if ($prakhandIds = $this->selectedIdsFromGet('prakhand_id')) {
+            $query->whereIn('prakhand_id', $prakhandIds);
+        }
+
+        // Heads + family members per collector, via a join -- never by
+        // pulling every enrolment id into PHP first (see
+        // managementDashboard()'s own comment on exactly this).
+        $countRows = $query
+            ->join('enrolment_family_members efm', 'efm.enrolment_id = enrolments.id', 'left')
+            ->select('enrolments.collected_by_user_id, COUNT(DISTINCT enrolments.id) AS enrolment_count, COUNT(efm.id) AS family_count', false)
+            ->where('enrolments.collected_by_user_id IS NOT NULL')
+            ->groupBy('enrolments.collected_by_user_id')
+            ->asArray()->findAll();
+
+        if (! $countRows) {
+            return [];
+        }
+
+        $usersById = [];
+        foreach ((new UserModel())->whereIn('id', array_column($countRows, 'collected_by_user_id'))->findAll() as $u) {
+            $usersById[$u->id] = $u;
+        }
+        $prantNames    = array_column((new PrantModel())->findAll(), 'name', 'id');
+        $jilaNames     = array_column((new JilaModel())->findAll(), 'name', 'id');
+        $prakhandNames = array_column((new PrakhandModel())->findAll(), 'name', 'id');
+
+        $rows = [];
+        foreach ($countRows as $row) {
+            $uid  = (int) $row['collected_by_user_id'];
+            $user = $usersById[$uid] ?? null;
+
+            // A blank Jila/Prakhand on this user's own profile isn't
+            // missing data for most roles above Prakhand Admin — it
+            // means their own role administers EVERY Jila/Prakhand
+            // within whatever they are scoped to (a Pranta/Kendreeya
+            // Admin has no single Jila of their own; a Sub/Jila Admin has
+            // no single Prakhand), so "All Jilas"/"All Prakhands" reads
+            // true to what they actually cover, unlike a bare "—" (which
+            // reads as "we don't know"). Super/Dev Admin, unscoped to any
+            // location at all, get the same treatment one tier up too. A
+            // genuinely missing value for a role that SHOULD always have
+            // one (Prakhand Admin, Karyakarta) still shows "—" — that
+            // really is a data gap, not "administers everything".
+            [$prantLabel, $jilaLabel, $prakhandLabel] = match ($user->role ?? null) {
+                User::ROLE_SUPER_ADMIN, User::ROLE_DEV_ADMIN => ['All Prants', 'All Jilas', 'All Prakhands'],
+                User::ROLE_KENDREEYA_ADMIN, User::ROLE_PRANTA_ADMIN => [
+                    $user->prant_id ? ($prantNames[$user->prant_id] ?? '—') : 'All Prants',
+                    'All Jilas',
+                    'All Prakhands',
+                ],
+                User::ROLE_SUB_ADMIN => [
+                    $user->prant_id ? ($prantNames[$user->prant_id] ?? '—') : '—',
+                    $user->jila_id ? ($jilaNames[$user->jila_id] ?? '—') : 'All Jilas',
+                    'All Prakhands',
+                ],
+                default => [
+                    $user && $user->prant_id ? ($prantNames[$user->prant_id] ?? '—') : '—',
+                    $user && $user->jila_id ? ($jilaNames[$user->jila_id] ?? '—') : '—',
+                    $user && $user->prakhand_id ? ($prakhandNames[$user->prakhand_id] ?? '—') : '—',
+                ],
+            };
+
+            $rows[] = [
+                'user_id'  => $uid,
+                'name'     => $user->name ?? 'Unknown',
+                'phone'    => $user->phone ?? '',
+                'role'     => $user ? (User::ROLE_LABELS[$user->role] ?? $user->role) : '—',
+                'prant'    => $prantLabel,
+                'jila'     => $jilaLabel,
+                'prakhand' => $prakhandLabel,
+                'count'    => (int) $row['enrolment_count'] + (int) $row['family_count'],
+            ];
+        }
+
+        usort($rows, static fn ($a, $b) => $b['count'] <=> $a['count']);
+
+        return $rows;
+    }
+
+    public function exportUserCountsCsv()
+    {
+        $this->requireExportAccess();
+
+        $rows = $this->userWiseCountsRows();
+
+        $out = fopen('php://temp', 'w+');
+        fputcsv($out, ['User', 'Phone', 'Role', 'Prant', 'Jila', 'Prakhand', 'Enrolment Count']);
+        foreach ($rows as $r) {
+            fputcsv($out, [$r['name'], $r['phone'], $r['role'], $r['prant'], $r['jila'], $r['prakhand'], $r['count']]);
+        }
+        rewind($out);
+        $csv = stream_get_contents($out);
+        fclose($out);
+
+        return $this->response
+            ->setHeader('Content-Type', 'text/csv')
+            ->setHeader('Content-Disposition', 'attachment; filename="user-wise-enrolment-counts-' . date('Y-m-d') . '.csv"')
+            ->setBody($csv);
+    }
+
+    public function exportUserCountsExcel()
+    {
+        $this->requireExportAccess();
+
+        $rows = $this->userWiseCountsRows();
+
+        $spreadsheet = new Spreadsheet();
+        $sheet       = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('User-wise Counts');
+
+        $headers = ['User', 'Phone', 'Role', 'Prant', 'Jila', 'Prakhand', 'Enrolment Count'];
+        $sheet->fromArray($headers, null, 'A1');
+        $sheet->getStyle('A1:G1')->getFont()->setBold(true);
+
+        $rowNum = 2;
+        foreach ($rows as $r) {
+            $sheet->fromArray([$r['name'], $r['phone'], $r['role'], $r['prant'], $r['jila'], $r['prakhand'], $r['count']], null, 'A' . $rowNum);
+            $rowNum++;
+        }
+        foreach (range('A', 'G') as $col) {
+            $sheet->getColumnDimension($col)->setWidth(20);
+        }
+
+        $writer = new Xlsx($spreadsheet);
+        ob_start();
+        $writer->save('php://output');
+        $body = ob_get_clean();
+
+        return $this->response
+            ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->setHeader('Content-Disposition', 'attachment; filename="user-wise-enrolment-counts-' . date('Y-m-d') . '.xlsx"')
+            ->setBody($body);
+    }
+
+    public function exportUserCountsPdf()
+    {
+        $this->requireExportAccess();
+
+        $rows = $this->userWiseCountsRows();
+
+        $html = view('reports/user_counts_pdf', [
+            'rows'        => $rows,
+            'generatedAt' => date('d M Y, h:i A'),
+        ]);
+
+        $mpdf = new Mpdf([
+            'mode'    => 'UTF-8',
+            'format'  => 'A4-L',
+            'tempDir' => WRITEPATH . 'fonts_cache',
+        ]);
+        $mpdf->WriteHTML($html);
+
+        return $this->response
+            ->setHeader('Content-Type', 'application/pdf')
+            ->setHeader('Content-Disposition', 'attachment; filename="user-wise-enrolment-counts-' . date('Y-m-d') . '.pdf"')
+            ->setBody($mpdf->Output('', 'S'));
+    }
+
     public function saveTemplate()
     {
         $actor = $this->currentUser();

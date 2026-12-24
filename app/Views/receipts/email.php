@@ -1,16 +1,21 @@
 <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;border:1px solid #E7E0D0;border-radius:12px;overflow:hidden">
   <div style="background:#0E2A52;color:#fff;padding:18px">
     <div style="font-weight:bold;font-size:16px"><?= esc($trustName) ?></div>
-    <div style="font-size:11px;color:#BCD0EC"><?= esc($t['receiptTitle']) ?> &middot; Hithachintak Abhiyan</div>
+    <div style="font-size:11px;color:#BCD0EC"><?= esc($t['receiptTitle']) ?> &middot; <?= esc($programmeName ?? '') ?></div>
     <div style="font-weight:bold;font-size:12px;margin-top:8px"><?= esc($enrolment->receipt_no) ?></div>
   </div>
   <div style="padding:18px">
     <p style="color:#1E8A5C;font-weight:bold;font-size:13px"><?= esc($t['paymentConfirmed']) ?></p>
     <table style="width:100%;font-size:13px;border-collapse:collapse">
+      <tr><td style="padding:6px 0;color:#8B93A3"><?= esc($t['nameLabel']) ?></td><td style="text-align:right;font-weight:bold"><?= esc($member['name'] ?? '—') ?></td></tr>
       <tr><td style="padding:6px 0;color:#8B93A3"><?= esc($t['programme']) ?></td><td style="text-align:right;font-weight:bold"><?= esc($programmeName ?? '') ?></td></tr>
+      <?php if (! empty($member['address'])): ?>
+      <tr><td style="padding:6px 0;color:#8B93A3"><?= esc($t['address'] ?? 'Address') ?></td><td style="text-align:right;font-weight:bold"><?= esc($member['address']) ?></td></tr>
+      <?php endif; ?>
       <tr><td style="padding:6px 0;color:#8B93A3"><?= esc($t['date']) ?></td><td style="text-align:right;font-weight:bold"><?= esc(date('d M Y', strtotime($enrolment->paid_at ?? $enrolment->created_at))) ?></td></tr>
       <tr><td style="padding:6px 0;color:#8B93A3"><?= esc($t['amountShort']) ?></td><td style="text-align:right;font-weight:bold"><?= fmt_rupees($enrolment->amount) ?></td></tr>
     </table>
+    <?php if (! empty($programme['supports_family_members'])): ?>
     <p style="font-size:10.5px;font-weight:bold;color:#8B93A3;text-transform:uppercase;margin:16px 0 6px"><?= esc($t['familyMembers']) ?></p>
     <table style="width:100%;font-size:12px;border-collapse:collapse">
       <tr>
@@ -28,6 +33,7 @@
         </tr>
       <?php endforeach; ?>
     </table>
-    <p style="font-size:10.5px;color:#8B93A3;margin-top:14px"><?= esc($t['thankYouNote']) ?> <?= esc($t['noSignatureNote']) ?></p>
+    <?php endif; ?>
+    <p style="font-size:10.5px;color:#8B93A3;margin-top:14px"><?= esc(($enrolment->language ?? 'en') === 'en' ? 'Thank you for your contribution towards ' . ($programme['name'] ?? 'the Trust') . '.' : $t['thankYouNote']) ?> <?= esc($t['noSignatureNote']) ?></p>
   </div>
 </div>

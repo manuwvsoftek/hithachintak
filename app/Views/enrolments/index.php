@@ -151,13 +151,13 @@
       </select>
       <select name="status" class="js-auto-submit">
         <option value="">All statuses</option>
-        <?php foreach (['paid', 'cash_collected', 'cash_pending_remit', 'remitted', 'cancelled', 'failed'] as $s): ?>
+        <?php foreach (['paid', 'cash_collected', 'cash_pending_remit', 'cheque_pending_clearance', 'remitted', 'cancelled', 'failed'] as $s): ?>
           <option value="<?= $s ?>" <?= ($_GET['status'] ?? '') === $s ? 'selected' : '' ?>><?= esc(ucwords(str_replace('_', ' ', $s))) ?></option>
         <?php endforeach; ?>
       </select>
       <select name="mode" class="js-auto-submit">
         <option value="">All modes</option>
-        <?php foreach (['upi' => 'UPI', 'qr' => 'QR', 'cash' => 'Cash', 'autopay' => 'Autopay'] as $code => $label): ?>
+        <?php foreach (['upi' => 'UPI', 'qr' => 'QR', 'cash' => 'Cash', 'cheque' => 'Cheque', 'autopay' => 'Autopay'] as $code => $label): ?>
           <option value="<?= $code ?>" <?= ($_GET['mode'] ?? '') === $code ? 'selected' : '' ?>><?= $label ?></option>
         <?php endforeach; ?>
       </select>
@@ -200,11 +200,23 @@
           <td><?= esc($e->payment_mode ? ucfirst($e->payment_mode) : '—') ?></td>
           <td><span class="pill <?= status_pill_class($e->status) ?>"><?= esc(ucwords(str_replace('_', ' ', $e->status))) ?></span></td>
          <td>
-            <?php if ($e->hasReceipt()): ?>
-              <a class="btn btn-ghost btn-sm" href="<?= enrolment_next_step_url($e) ?>">View</a>
-            <?php else: ?>
-              <a class="btn btn-ghost btn-sm" href="<?= enrolment_next_step_url($e) ?>">Continue</a>
-            <?php endif; ?>
+            <div class="row-actions">
+              <?php if ($e->hasReceipt()): ?>
+                <a class="btn btn-ghost btn-sm" href="<?= enrolment_next_step_url($e) ?>">View</a>
+              <?php else: ?>
+                <a class="btn btn-ghost btn-sm" href="<?= enrolment_next_step_url($e) ?>">Continue</a>
+              <?php endif; ?>
+              <?php if ($e->status === 'cheque_pending_clearance' && $canReconcileCheque): ?>
+                <form action="<?= site_url('admin/enrolments/' . $e->id . '/reconcile-cheque') ?>" method="post" style="display:inline">
+                  <?= csrf_field() ?>
+                  <button type="submit" class="btn btn-primary btn-sm" data-confirm="Mark this cheque as cleared? This issues the permanent receipt.">Reconcile</button>
+                </form>
+                <form action="<?= site_url('admin/enrolments/' . $e->id . '/bounce-cheque') ?>" method="post" style="display:inline">
+                  <?= csrf_field() ?>
+                  <button type="submit" class="btn btn-ghost btn-sm" data-confirm="Mark this cheque as bounced? This cannot be undone.">Bounced</button>
+                </form>
+              <?php endif; ?>
+            </div>
           </td>
         </tr>
       <?php endforeach; ?>

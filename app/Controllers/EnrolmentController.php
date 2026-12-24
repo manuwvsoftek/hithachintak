@@ -282,6 +282,12 @@ class EnrolmentController extends BaseController
             'upiAmount'         => (float) ($sums?->upi_amount ?? 0),
             'cashAmount'        => (float) ($sums?->cash_amount ?? 0),
             'dueRows'           => $dueRows,
+            // A cheque's "Reconcile"/"Bounced" row actions are a Prant
+            // Admin-and-up action — see reconcileCheque()/bounceCheque().
+            // Visibility only; authorize()'s own scopedTo() lookup inside
+            // those actions is still what actually enforces a Pranta/
+            // Kendreeya Admin can only reach their own Prant's rows.
+            'canReconcileCheque' => User::rank($actor->role) >= User::rank(User::ROLE_PRANTA_ADMIN),
         ]);
     }
 
@@ -584,10 +590,11 @@ class EnrolmentController extends BaseController
         // online payment goes straight to the gateway as always, the
         // member authorizing it on their own device there being the
         // verification an in-person cash handover doesn't have.
-        if (($data['payment_mode'] ?? 'online') === 'cash' && ! $programme['is_recurring']) {
-            $draftId = $this->persistDraft($post, $actor);
+        if (in_array($data['payment_mode'] ?? 'online', ['cash', 'cheque'], true) && ! $programme['is_recurring']) {
+            $draftId     = $this->persistDraft($post, $actor);
+            $confirmPath = $data['payment_mode'] === 'cheque' ? 'confirm-cheque' : 'confirm-cash';
 
-            return redirect()->to("/admin/enrolments/draft/{$draftId}/confirm-cash");
+            return redirect()->to("/admin/enrolments/draft/{$draftId}/{$confirmPath}");
         }
 
         try {
@@ -668,6 +675,12 @@ class EnrolmentController extends BaseController
         // figure, or a floor above the threshold could go unenforced.
         $programme = (new ProgrammeModel())->byCode((string) ($post['programme_code'] ?? ''));
         if ($programme && $programme['pan_threshold'] !== null) {
+            // Collected (shown on the form) below the threshold too, just
+            // not required — a donor who wants to give it voluntarily on a
+            // smaller amount still has a valid-format PAN stored, not
+            // whatever they happened to type.
+            $rules['member_pan'] = 'permit_empty|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
+
             $effectiveAmount = (float) ($post['amount'] ?? 0);
             if (($programme['mode'] ?? null) === 'min') {
                 $effectiveAmount = max($effectiveAmount, (float) $programme['rate']);
@@ -675,6 +688,34 @@ class EnrolmentController extends BaseController
             if ($effectiveAmount > (float) $programme['pan_threshold']) {
                 $rules['member_pan'] = 'required|regex_match[/^[A-Z]{5}[0-9]{4}[A-Z]$/]';
             }
+        }
+
+        // Age/DOB and Gender are both configurable per programme too
+        // (Masters → Programmes → Edit, requires_age/requires_gender) —
+        // missing/null defaults to required, same as every programme's
+        // behaviour before these columns existed. Never trust the client
+        // to have actually hidden the field (that's purely a UX nicety in
+        // the form's own JS, not a security boundary).
+        if ($programme && ! ($programme['requires_age'] ?? true)) {
+            $rules['age_or_dob'] = 'permit_empty|max_length[30]';
+        }
+        if ($programme && ! ($programme['requires_gender'] ?? true)) {
+            $rules['gender'] = 'permit_empty';
+        }
+
+        // Cheque is a per-programme option too (Masters → Programmes →
+        // Edit, supports_cheque) — never trust the client to have hidden
+        // the option on an unsupported programme, same defense-in-depth
+        // as every other programme-configurable rule above. An unknown
+        // programme (null) can't support anything.
+        if (($post['payment_mode'] ?? '') === 'cheque') {
+            if (! $programme || empty($programme['supports_cheque'])) {
+                return [null, ['fields' => null, 'message' => 'This programme does not accept cheque payments.']];
+            }
+            $rules['cheque_number']    = 'required|max_length[30]';
+            $rules['cheque_bank_name'] = 'required|max_length[100]';
+            $rules['cheque_branch']    = 'required|max_length[100]';
+            $rules['cheque_date']      = 'required|valid_date';
         }
 
         if (! $this->validateData($post, $rules)) {
@@ -773,7 +814,7 @@ class EnrolmentController extends BaseController
             // it from the same session value newForm() rendered the
             // page with, not a submitted field.
             'language'          => (string) (session('ui_language') ?? 'en'),
-            'payment_mode'      => ($post['payment_mode'] ?? '') === 'cash' ? 'cash' : 'online',
+            'payment_mode'      => in_array($post['payment_mode'] ?? '', ['cash', 'cheque'], true) ? $post['payment_mode'] : 'online',
             'member_first_name' => $post['member_first_name'],
             'member_last_name'  => $post['member_last_name'] ?? null,
             'member_phone'      => preg_replace('/\D/', '', $post['member_phone']),
@@ -903,6 +944,141 @@ class EnrolmentController extends BaseController
         $model->delete($draftId);
 
         return redirect()->to($this->nextStepUrl($enrolment));
+    }
+
+    /** Same draft-confirmation flow as showConfirmCashDraft(), for a cheque — see store()'s own comment on why both pause at a draft first. */
+    public function showConfirmChequeDraft($draftId)
+    {
+        $draft = (new EnrolmentDraftModel())->scopedTo($this->currentUser())->find((string) $draftId);
+        if (! $draft) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        $payload = json_decode($draft['payload'], true) ?: [];
+
+        return view('enrolments/confirm_cheque', [
+            'title'          => 'Confirm Cheque Received',
+            'actionUrl'      => site_url('admin/enrolments/draft/' . $draftId . '/confirm-cheque'),
+            'backUrl'        => site_url('admin/enrolments/new') . '?resume=' . urlencode((string) $draftId),
+            'memberName'     => $draft['member_name'] ?: trim(
+                (string) ($payload['member_first_name'] ?? '') . ' ' . (string) ($payload['member_last_name'] ?? '')
+            ),
+            'chequeNumber'   => $payload['cheque_number'] ?? '',
+            'chequeBankName' => $payload['cheque_bank_name'] ?? '',
+            'chequeBranch'   => $payload['cheque_branch'] ?? '',
+            'chequeDate'     => $payload['cheque_date'] ?? '',
+        ]);
+    }
+
+    public function confirmChequeDraft($draftId)
+    {
+        $actor = $this->currentUser();
+        $model = new EnrolmentDraftModel();
+        $draft = $model->scopedTo($actor)->find((string) $draftId);
+        if (! $draft) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        if ((string) $this->request->getPost('cheque_received') !== 'yes') {
+            return redirect()->to('/admin/enrolments?view=drafts')
+                ->with('success', 'Saved as a draft — resume it once the cheque is received.');
+        }
+
+        $payload = json_decode($draft['payload'], true) ?: [];
+
+        [$data, $errors] = $this->prepareEnrolmentData($payload, $actor);
+        if ($errors) {
+            return redirect()->to('/admin/enrolments/new?resume=' . urlencode((string) $draftId))
+                ->with('error', $errors['message'] ?? 'This enrolment needs a fix before it can be confirmed — please review it and try again.');
+        }
+
+        try {
+            $enrolment = $this->service()->start($data, $actor);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->to('/admin/enrolments/new?resume=' . urlencode((string) $draftId))->with('error', $e->getMessage());
+        }
+        $enrolment = $this->service()->markChequeCollected($enrolment, [
+            'cheque_number'    => trim((string) ($payload['cheque_number'] ?? '')),
+            'cheque_bank_name' => trim((string) ($payload['cheque_bank_name'] ?? '')),
+            'cheque_branch'    => trim((string) ($payload['cheque_branch'] ?? '')) ?: null,
+            'cheque_date'      => $payload['cheque_date'] ?? null,
+        ]);
+        $model->delete($draftId);
+
+        return redirect()->to($this->nextStepUrl($enrolment));
+    }
+
+    /**
+     * The acknowledgement a cheque enrolment sits behind until a Prant
+     * Admin or above reconciles it (see reconcileCheque()) — explicitly
+     * not a receipt (Enrolment::hasReceipt() is false, no receipt_no
+     * exists yet): it only confirms the cheque was received and logged,
+     * not that the money has actually cleared.
+     */
+    public function showChequeAcknowledgement($id)
+    {
+        $id = (int) $id;
+
+        $enrolment = $this->authorize($id);
+        if ($enrolment->status !== Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE) {
+            return redirect()->to($this->nextStepUrl($enrolment));
+        }
+
+        $member    = (new \App\Models\MemberModel())->find($enrolment->member_id);
+        $programme = (new ProgrammeModel())->find($enrolment->programme_id);
+
+        return view('enrolments/cheque_acknowledgement', [
+            'title'      => 'Cheque Acknowledgement',
+            'enrolment'  => $enrolment,
+            'member'     => $member,
+            'programme'  => $programme,
+        ]);
+    }
+
+    /**
+     * A cheque is only confirmed money once the bank has actually cleared
+     * it — restricted to Prant Admin and above (and, below Dev/Super
+     * Admin, implicitly scoped to the actor's own Prant by authorize()'s
+     * own scopedTo() lookup: a Pranta/Kendreeya Admin simply can't find an
+     * enrolment outside their Prant to reconcile in the first place).
+     * Issues the permanent receipt through the same pipeline as every
+     * other payment mode — see EnrolmentService::confirmChequeCleared().
+     */
+    public function reconcileCheque($id)
+    {
+        $id    = (int) $id;
+        $actor = $this->currentUser();
+        if (User::rank($actor->role) < User::rank(User::ROLE_PRANTA_ADMIN)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        $enrolment = $this->authorize($id);
+        if ($enrolment->status !== Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE) {
+            return redirect()->to('/admin/enrolments')->with('error', 'This enrolment is not awaiting cheque clearance.');
+        }
+
+        $enrolment = $this->service()->confirmChequeCleared($enrolment);
+
+        return redirect()->to($this->nextStepUrl($enrolment))->with('success', 'Cheque reconciled — receipt issued.');
+    }
+
+    /** The cheque bounced — see EnrolmentService::markChequeBounced(). Same access as reconcileCheque(). */
+    public function bounceCheque($id)
+    {
+        $id    = (int) $id;
+        $actor = $this->currentUser();
+        if (User::rank($actor->role) < User::rank(User::ROLE_PRANTA_ADMIN)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+
+        $enrolment = $this->authorize($id);
+        if ($enrolment->status !== Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE) {
+            return redirect()->to('/admin/enrolments')->with('error', 'This enrolment is not awaiting cheque clearance.');
+        }
+
+        $this->service()->markChequeBounced($enrolment);
+
+        return redirect()->to('/admin/enrolments')->with('success', 'Cheque marked as bounced.');
     }
 
     /**
@@ -1436,6 +1612,7 @@ class EnrolmentController extends BaseController
         return match ($enrolment->status) {
             Enrolment::STATUS_OTP_PENDING => "/admin/enrolments/{$enrolment->id}/confirm-cash",
             Enrolment::STATUS_CASH_COLLECTED => "/admin/enrolments/{$enrolment->id}/remit",
+            Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE => "/admin/enrolments/{$enrolment->id}/cheque-acknowledgement",
             default => $enrolment->hasReceipt() ? "/admin/enrolments/{$enrolment->id}/receipt" : "/admin/enrolments/{$enrolment->id}/payment",
         };
     }

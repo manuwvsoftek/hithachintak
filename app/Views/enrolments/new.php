@@ -74,7 +74,7 @@
     <div class="chip-row" id="programmeChips">
       <?php foreach ($programmes as $p): ?>
         <?php $isSelected = $p['code'] === $selectedProgrammeCode; ?>
-        <label class="chip <?= $isSelected ? 'selected' : '' ?>" data-code="<?= esc($p['code']) ?>" data-recurring="<?= $p['is_recurring'] ? '1' : '0' ?>" data-min-amount="<?= esc($p['rate'] ?? '0') ?>" data-min-age="<?= esc($p['min_age'] ?? '') ?>" data-supports-family="<?= ! empty($p['supports_family_members']) ? '1' : '0' ?>" data-pan-threshold="<?= esc($p['pan_threshold'] ?? '') ?>">
+        <label class="chip <?= $isSelected ? 'selected' : '' ?>" data-code="<?= esc($p['code']) ?>" data-recurring="<?= $p['is_recurring'] ? '1' : '0' ?>" data-min-amount="<?= esc($p['rate'] ?? '0') ?>" data-min-age="<?= esc($p['min_age'] ?? '') ?>" data-supports-family="<?= ! empty($p['supports_family_members']) ? '1' : '0' ?>" data-pan-threshold="<?= esc($p['pan_threshold'] ?? '') ?>" data-supports-cheque="<?= ! empty($p['supports_cheque']) ? '1' : '0' ?>" data-requires-age="<?= ($p['requires_age'] ?? 1) ? '1' : '0' ?>" data-requires-gender="<?= ($p['requires_gender'] ?? 1) ? '1' : '0' ?>">
           <input type="radio" name="programme_code" value="<?= esc($p['code']) ?>" style="display:none" <?= $isSelected ? 'checked' : '' ?>>
           <?= esc($p['name']) ?><?= $p['mode'] === 'min' ? ' (min ' . fmt_rupees($p['rate']) . ($p['is_recurring'] ? '/month' : '') . ')' : '' ?>
         </label>
@@ -91,8 +91,31 @@
         <input type="radio" name="payment_mode" value="cash" style="display:none">
         <?= esc($t['cash']) ?>
       </label>
+      <label class="chip" id="chequeModeChip" data-mode="cheque" style="display:none">
+        <input type="radio" name="payment_mode" value="cheque" style="display:none">
+        Cheque
+      </label>
     </div>
     <div style="font-size:11px;color:var(--ink-faint);margin-top:6px" id="paymentModeHelp"></div>
+
+    <div id="chequeFields" class="form-grid" style="display:none;margin-top:10px">
+      <div class="field">
+        <label class="f-label">Cheque number <span class="required-mark">*</span></label>
+        <input class="f-input" id="chequeNumber" name="cheque_number" maxlength="30">
+      </div>
+      <div class="field">
+        <label class="f-label">Bank name <span class="required-mark">*</span></label>
+        <input class="f-input" id="chequeBankName" name="cheque_bank_name" maxlength="100">
+      </div>
+      <div class="field">
+        <label class="f-label">Branch <span class="required-mark">*</span></label>
+        <input class="f-input" id="chequeBranch" name="cheque_branch" maxlength="100">
+      </div>
+      <div class="field">
+        <label class="f-label">Cheque date <span class="required-mark">*</span></label>
+        <input class="f-input" type="date" id="chequeDate" name="cheque_date">
+      </div>
+    </div>
 
     <div class="section-label" style="margin:16px 0 10px;font-size:11px;font-weight:800;color:var(--blue-700);text-transform:uppercase"><?= esc($t['memberDetails']) ?></div>
     <div class="form-grid">
@@ -104,14 +127,15 @@
         <?php if ($forceSelf): ?><div class="field-note">From your account</div><?php endif; ?>
       </div>
       <input type="hidden" id="memberLastName" name="member_last_name" value="<?= esc(old('member_last_name') ?? '') ?>">
-      <div class="field">
+      <div class="field" id="ageField">
         <label class="f-label"><?= esc($t['ageOrDobLabel']) ?> <span class="required-mark">*</span></label>
         <input class="f-input" id="ageOrDob" name="age_or_dob" value="<?= esc(old('age_or_dob') ?? '') ?>" placeholder="<?= esc($t['agePlaceholder']) ?>" required>
         <div style="font-size:11px;color:var(--ink-faint);margin-top:3px" id="ageHelp"></div>
       </div>
-     <div class="field">
+     <div class="field" id="genderField">
         <label class="f-label"><?= esc($t['gender']) ?> <span class="required-mark">*</span></label>
         <select class="f-input" id="genderSelect" name="gender" required>
+          <option value="" <?= old('gender') === '' ? 'selected' : '' ?>>— <?= esc($t['gender']) ?> —</option>
           <option value="Male" <?= old('gender') === 'Male' ? 'selected' : '' ?>><?= esc($t['male']) ?></option>
           <option value="Female" <?= old('gender') === 'Female' ? 'selected' : '' ?>><?= esc($t['female']) ?></option>
           <option value="Other" <?= old('gender') === 'Other' ? 'selected' : '' ?>><?= esc($t['other']) ?></option>
@@ -220,11 +244,15 @@
   var autosaveNote = document.getElementById('autosaveNote');
   var familySection = document.getElementById('familySection');
   var panField = document.getElementById('panField');
+  var panRequiredMark = document.getElementById('panRequiredMark');
+  var panHelpNote = document.getElementById('panHelpNote');
   var memberPan = document.getElementById('memberPan');
   var memberFirstName = document.getElementById('memberFirstName');
   var memberLastName = document.getElementById('memberLastName');
   var ageOrDob = document.getElementById('ageOrDob');
   var ageHelp = document.getElementById('ageHelp');
+  var ageField = document.getElementById('ageField');
+  var genderField = document.getElementById('genderField');
   var memberPhone = document.getElementById('memberPhone');
   var phoneNote = document.getElementById('phoneNote');
   var emailInput = document.getElementById('emailInput');
@@ -242,6 +270,12 @@
   var addFamilyBtn = document.getElementById('addFamilyBtn');
   var paymentModeChips = document.querySelectorAll('#paymentModeChips .chip');
   var cashModeChip = document.getElementById('cashModeChip');
+  var chequeModeChip = document.getElementById('chequeModeChip');
+  var chequeFields = document.getElementById('chequeFields');
+  var chequeNumber = document.getElementById('chequeNumber');
+  var chequeBankName = document.getElementById('chequeBankName');
+  var chequeBranch = document.getElementById('chequeBranch');
+  var chequeDate = document.getElementById('chequeDate');
   var paymentModeHelp = document.getElementById('paymentModeHelp');
   var genderSelect = document.getElementById('genderSelect');
 
@@ -280,8 +314,9 @@
   }
 
   function applyPaymentMode(mode){
-    paymentModeHelp.textContent = mode === 'cash' ? T_CASH_HELP : T_ONLINE_HELP;
-    submitBtn.textContent = mode === 'cash' ? T_CONTINUE : T_CONTINUE_TO_PAYMENT;
+    paymentModeHelp.textContent = mode === 'cash' ? T_CASH_HELP : (mode === 'cheque' ? 'Logged as an acknowledgement — the receipt is issued once the cheque clears.' : T_ONLINE_HELP);
+    submitBtn.textContent = (mode === 'cash' || mode === 'cheque') ? T_CONTINUE : T_CONTINUE_TO_PAYMENT;
+    chequeFields.style.display = mode === 'cheque' ? '' : 'none';
   }
 
   function selectPaymentMode(mode){
@@ -334,21 +369,26 @@
   }
 
   // ---- PAN: required once the amount exceeds this programme's own
-  // configured pan_threshold (blank/missing = never required by amount)
-  // — mirrors EnrolmentController::prepareEnrolmentData()'s own rule,
-  // which is the authoritative check this only anticipates for instant
-  // feedback. A recurring Autopay programme reaches the same result by
-  // having its threshold set to 0 (every real amount is > 0). ----
+  // configured pan_threshold (blank/missing = never collected at all) —
+  // mirrors EnrolmentController::prepareEnrolmentData()'s own rule, which
+  // is the authoritative check this only anticipates for instant
+  // feedback. A recurring Autopay programme reaches "always required"
+  // the same way (its threshold set to 0, so every real amount is > 0),
+  // but the field itself still stays visible-but-optional below that,
+  // for any programme a donor might want to give PAN on voluntarily. ----
   function updatePanRequirement(){
     var chip = document.querySelector('#programmeChips .chip.selected');
     if (!chip) { return; }
     var isHc = chip.dataset.code === 'hc';
     var panThresholdRaw = chip.dataset.panThreshold;
     var amount = parseFloat(amountInput.value || '0');
-    var required = panThresholdRaw !== '' && amount > parseFloat(panThresholdRaw);
+    var collectsPan = !isHc && panThresholdRaw !== '';
+    var required = collectsPan && amount > parseFloat(panThresholdRaw);
 
-    panField.style.display = required ? '' : 'none';
+    panField.style.display = collectsPan ? '' : 'none';
     memberPan.required = required;
+    panRequiredMark.style.display = required ? '' : 'none';
+    panHelpNote.style.display = required ? '' : 'none';
     if (isHc) { memberPan.value = ''; }
   }
 
@@ -358,14 +398,25 @@
     var minAmount = chip.dataset.minAmount || '0';
     var supportsFamily = chip.dataset.supportsFamily === '1';
     var minAge = chip.dataset.minAge ? parseInt(chip.dataset.minAge, 10) : 0;
+    var supportsCheque = chip.dataset.supportsCheque === '1';
 
     updatePanRequirement();
 
     // A recurring Autopay mandate is always set up online — there's no
-    // such thing as cash-collecting a monthly mandate.
+    // such thing as cash-collecting a monthly mandate (or writing a
+    // cheque for one — see store()'s own ! $programme['is_recurring']
+    // guard, which cheque now shares with cash).
     cashModeChip.classList.toggle('disabled', recurring);
     cashModeChip.style.opacity = recurring ? '0.4' : '';
     cashModeChip.style.pointerEvents = recurring ? 'none' : '';
+
+    // Cheque is a per-programme option (Masters → Programmes → Edit,
+    // supports_cheque) — hidden entirely, not just disabled, for a
+    // programme that doesn't offer it at all (unlike cash, which every
+    // non-recurring programme accepts).
+    var chequeAvailable = supportsCheque && ! recurring;
+    chequeModeChip.style.display = chequeAvailable ? '' : 'none';
+    if (!chequeAvailable && chequeModeChip.classList.contains('selected')) { selectPaymentMode('online'); }
     if (recurring) { selectPaymentMode('online'); }
 
     // Family members and the minimum-age floor are both configurable per
@@ -377,6 +428,21 @@
     // prepareEnrolmentData() applies.
     familySection.style.display = supportsFamily ? '' : 'none';
     ageHelp.textContent = minAge > 0 ? ('Must be at least ' + minAge + ' years old.') : '';
+
+    // Age/DOB and Gender are both configurable per programme too (Masters
+    // → Programmes → Edit, requires_age/requires_gender) — a programme
+    // that doesn't collect one hides the field entirely and drops the
+    // required attribute (the server drops anything submitted here
+    // regardless — see EnrolmentController::prepareEnrolmentData()).
+    var requiresAge = chip.dataset.requiresAge !== '0';
+    ageField.style.display = requiresAge ? '' : 'none';
+    ageOrDob.required = requiresAge;
+    if (!requiresAge) { ageOrDob.value = ''; }
+
+    var requiresGender = chip.dataset.requiresGender !== '0';
+    genderField.style.display = requiresGender ? '' : 'none';
+    genderSelect.required = requiresGender;
+    if (!requiresGender) { genderSelect.value = ''; }
 
     if (isHc) {
       amountInput.readOnly = true;
@@ -642,10 +708,19 @@
     // identical scoping).
     var selectedChip = document.querySelector('#programmeChips .chip.selected');
     var currentMinAge = selectedChip && selectedChip.dataset.minAge ? parseInt(selectedChip.dataset.minAge, 10) : 0;
-    if (markRequired(ageOrDob, T_AGE_PLACEHOLDER) && currentMinAge > 0 && !ageMeetsMinimum(ageOrDob.value, currentMinAge)) {
-      errors.push('Must be at least ' + currentMinAge + ' years old — enter a valid age or date of birth.');
-      ageOrDob.classList.add('field-invalid');
-      if (!firstBad) { firstBad = ageOrDob; }
+    // Age/DOB is configurable per programme too (Masters → Programmes →
+    // Edit, requires_age) — a programme that doesn't collect it isn't
+    // checked here at all, same scoping as EnrolmentController::
+    // prepareEnrolmentData().
+    var currentRequiresAge = !selectedChip || selectedChip.dataset.requiresAge !== '0';
+    if (currentRequiresAge) {
+      if (markRequired(ageOrDob, T_AGE_PLACEHOLDER) && currentMinAge > 0 && !ageMeetsMinimum(ageOrDob.value, currentMinAge)) {
+        errors.push('Must be at least ' + currentMinAge + ' years old — enter a valid age or date of birth.');
+        ageOrDob.classList.add('field-invalid');
+        if (!firstBad) { firstBad = ageOrDob; }
+      }
+    } else {
+      ageOrDob.classList.remove('field-invalid');
     }
     markRequired(addressInput, 'Address');
     // markRequired(emailInput, 'Email');
@@ -673,15 +748,26 @@
     if (panField.style.display !== 'none') {
       memberPan.classList.remove('field-invalid');
       var panValue = memberPan.value.trim().toUpperCase();
-      if (!panValue) {
+      // panField being visible now just means this programme collects PAN
+      // at all (see updatePanRequirement()) — whether it's actually
+      // mandatory for this amount is memberPan.required, set there too.
+      if (memberPan.required && !panValue) {
         errors.push('PAN is required for this amount/programme.');
         memberPan.classList.add('field-invalid');
         if (!firstBad) { firstBad = memberPan; }
-      } else if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panValue)) {
+      } else if (panValue && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panValue)) {
         errors.push('Enter a valid PAN (format: AAAAA9999A).');
         memberPan.classList.add('field-invalid');
         if (!firstBad) { firstBad = memberPan; }
       }
+    }
+
+    var modeChip = document.querySelector('#paymentModeChips .chip.selected');
+    if (modeChip && modeChip.dataset.mode === 'cheque') {
+      markRequired(chequeNumber, 'Cheque number');
+      markRequired(chequeBankName, 'Bank name');
+      markRequired(chequeBranch, 'Branch');
+      markRequired(chequeDate, 'Cheque date');
     }
 
     if (selectedChip && selectedChip.dataset.supportsFamily === '1') {
@@ -776,6 +862,10 @@
       pincode: pincodeInput.value,
       member_pan: memberPan.value,
       amount: amountInput.value,
+      cheque_number: chequeNumber.value,
+      cheque_bank_name: chequeBankName.value,
+      cheque_branch: chequeBranch.value,
+      cheque_date: chequeDate.value,
       family: collectFamilyState()
     };
   }
@@ -836,12 +926,16 @@
       memberFirstName.value = state.member_first_name || '';
       memberLastName.value = state.member_last_name || '';
       ageOrDob.value = state.age_or_dob || '';
-      genderSelect.value = state.gender || 'Male';
+      genderSelect.value = state.gender || '';
       memberPhone.value = state.member_phone || '';
       emailInput.value = state.email || '';
       addressInput.value = state.address || '';
       pincodeInput.value = state.pincode || '';
       if (memberPan) { memberPan.value = state.member_pan || ''; }
+      chequeNumber.value = state.cheque_number || '';
+      chequeBankName.value = state.cheque_bank_name || '';
+      chequeBranch.value = state.cheque_branch || '';
+      chequeDate.value = state.cheque_date || '';
       setProfessionValue(professionSelect, professionOther, professionValue, state.profession || '');
 
       if (state.family && state.family.length) {

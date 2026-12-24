@@ -638,6 +638,78 @@ class EnrolmentService
         return $enrolment;
     }
 
+     /**
+     * Records a cheque's own identifying details and parks the enrolment
+     * in cheque_pending_clearance — an acknowledgement, not a receipt
+     * (see Enrolment::hasReceipt()/RECEIPTED_STATUSES) — until a Prant
+     * Admin or above confirms the bank actually cleared it (see
+     * confirmChequeCleared()). Unlike cash, there's no remittance step: a
+     * cheque is already made out to the Trust itself, so the collecting
+     * Karyakarta never holds money of their own to move onward — it's
+     * simply handed to whoever deposits it, then reconciled here once
+     * that clears.
+     *
+     * @param array{cheque_number:string,cheque_bank_name:string,cheque_branch:?string,cheque_date:?string} $cheque
+     */
+    public function markChequeCollected(Enrolment $enrolment, array $cheque): Enrolment
+    {
+        $this->enrolments->update($enrolment->id, [
+            'payment_mode'     => 'cheque',
+            'status'           => Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE,
+            'cheque_number'    => $cheque['cheque_number'],
+            'cheque_bank_name' => $cheque['cheque_bank_name'],
+            'cheque_branch'    => $cheque['cheque_branch'] ?? null,
+            'cheque_date'      => $cheque['cheque_date'] ?? null,
+        ]);
+
+        return $this->enrolments->find($enrolment->id);
+    }
+
+    /**
+     * The bank has confirmed the cheque cleared — only now does a
+     * permanent receipt get issued (finalizeReceipt(), same pipeline
+     * every other payment mode uses), since a cheque isn't confirmed
+     * money until this point. Idempotent: a no-op if the enrolment isn't
+     * actually sitting in cheque_pending_clearance (e.g. a stale/repeat
+     * click), same guard style as markGatewayPaid()/
+     * confirmGatewayCashRemittance() above.
+     */
+    public function confirmChequeCleared(Enrolment $enrolment): Enrolment
+    {
+        if ($enrolment->status !== Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE) {
+            return $enrolment;
+        }
+
+        $this->enrolments->update($enrolment->id, [
+            'status'  => Enrolment::STATUS_PAID,
+            'paid_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $enrolment = $this->enrolments->find($enrolment->id);
+        $this->finalizeReceipt($enrolment);
+
+        return $this->enrolments->find($enrolment->id);
+    }
+
+    /**
+     * The cheque never cleared — same terminal state as any other failed
+     * payment attempt, so it drops out of every "money collected" figure
+     * (Enrolment::COLLECTED_STATUSES) rather than sitting in limbo
+     * forever. No receipt was ever issued for it (see
+     * markChequeCollected()), so there's nothing to reverse beyond the
+     * status itself.
+     */
+    public function markChequeBounced(Enrolment $enrolment): Enrolment
+    {
+        if ($enrolment->status !== Enrolment::STATUS_CHEQUE_PENDING_CLEARANCE) {
+            return $enrolment;
+        }
+
+        $this->enrolments->update($enrolment->id, ['status' => Enrolment::STATUS_FAILED]);
+
+        return $this->enrolments->find($enrolment->id);
+    }
+
         /**
      * Creates the order the collecting Karyakarta pays, on their own UPI
      * app, to remit Hithachintak cash to the Trust the instant it's
@@ -950,10 +1022,11 @@ class EnrolmentService
             $ok = $this->email->send(
                 $member['email'],
                 $member['name'],
-                'Your Hithachintak Abhiyan receipt — ' . $enrolment->receipt_no,
+                'Your ' . ($programme['name'] ?? 'Hithachintak Abhiyan') . ' receipt — ' . $enrolment->receipt_no,
                 view('receipts/email', [
                     'enrolment'     => $enrolment,
                     'member'        => $member,
+                    'programme'     => $programme,
                     'programmeName' => $programme['name'] ?? '',
                     't'             => I18n::t($enrolment->language),
                     'trustName'     => I18n::trustName($enrolment->language),

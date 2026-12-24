@@ -37,12 +37,24 @@
       <input class="f-input" type="number" name="min_age" min="0" placeholder="e.g. 15">
     </div>
     <div class="field" style="flex-direction:row;align-items:center;gap:8px">
+      <input type="checkbox" name="requires_age" id="requiresAge" value="1" style="width:auto" checked>
+      <label class="f-label" for="requiresAge" style="margin:0">Collects Age / Date of birth at enrolment</label>
+    </div>
+    <div class="field" style="flex-direction:row;align-items:center;gap:8px">
+      <input type="checkbox" name="requires_gender" id="requiresGender" value="1" style="width:auto" checked>
+      <label class="f-label" for="requiresGender" style="margin:0">Collects Gender at enrolment</label>
+    </div>
+    <div class="field" style="flex-direction:row;align-items:center;gap:8px">
       <input type="checkbox" name="supports_family_members" id="supportsFamily" value="1" style="width:auto">
       <label class="f-label" for="supportsFamily" style="margin:0">Supports adding family members at enrolment</label>
     </div>
     <div class="field">
       <label class="f-label">PAN required above ₹ (blank = never required by amount)</label>
       <input class="f-input" type="number" name="pan_threshold" min="0" placeholder="e.g. 2000">
+    </div>
+    <div class="field" style="flex-direction:row;align-items:center;gap:8px">
+      <input type="checkbox" name="supports_cheque" id="supportsCheque" value="1" style="width:auto">
+      <label class="f-label" for="supportsCheque" style="margin:0">Accepts cheque (acknowledgement now, receipt once reconciled)</label>
     </div>
     <button type="submit" class="btn btn-primary btn-block">Create</button>
   </form>
